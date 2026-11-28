@@ -1036,9 +1036,11 @@ HAVING sa.balance <> COALESCE(SUM(CASE w.direction WHEN 'CREDIT' THEN w.amount
 -- (c) Mỗi đơn: ba bút toán khớp CHÍNH ba cột trên Order.
 --     So với cột trên đơn, không so ba bút toán với nhau: ba dòng khớp nhau mà cùng lệch
 --     khỏi đơn thì vẫn là trôi dữ liệu.
+--     LEFT JOIN, không phải JOIN: với INNER JOIN, một đơn KHÔNG có bút toán nào rơi khỏi
+--     phép kiểm — đúng cái hỏng mà phép kiểm này sinh ra để bắt.
 SELECT o.id, o."totalAmount", o."publisherAmount", o."commissionAmount"
 FROM "Order" o
-JOIN "WalletTransaction" w ON w."orderId" = o.id
+LEFT JOIN "WalletTransaction" w ON w."orderId" = o.id
 GROUP BY o.id, o."totalAmount", o."publisherAmount", o."commissionAmount"
 HAVING SUM(CASE WHEN w.type = 'PURCHASE'   THEN w.amount ELSE 0 END) <> o."totalAmount"
     OR SUM(CASE WHEN w.type = 'EARNING'    THEN w.amount ELSE 0 END) <> o."publisherAmount"

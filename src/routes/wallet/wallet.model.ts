@@ -4,7 +4,7 @@ import {
   WalletTransactionTypeSchema,
 } from '../../entities/wallet-transaction.model.ts';
 import { LEDGER_PAGE_SIZE_MAX, WALLET_PAGE_SIZE_MAX } from '../../shared/constants/wallet.constant.ts';
-import { zBigIntAsString, zCoerceDate, zDate } from '../../shared/utils/zod.ts';
+import { BIGINT_MAX, zBigIntAsString, zCoerceDate, zDate } from '../../shared/utils/zod.ts';
 
 const Pagination = z.object({
   page: z.coerce.number().int().positive().safe().default(1),
@@ -57,8 +57,7 @@ const INVALID_NOTE = 'Error.WalletNoteRequired';
 // dấu, dấu chấm thập phân, ký hiệu mũ và khoảng trắng — nhưng KHÔNG đủ để chặn trần: 19 chữ
 // số cho phép tới 9999999999999999999, vượt BIGINT. Thiếu refine thứ hai thì một số quá lớn
 // đi lọt tới Postgres và thành lỗi 22003 "bigint out of range", tức 500 cho một lỗi nhập liệu.
-const BIGINT_MAX = 9223372036854775807n;
-
+// Trần dùng chung với zBigIntString ở shared/utils/zod.ts.
 const AmountInput = z
   .string()
   .regex(/^\d{1,19}$/, INVALID_AMOUNT)

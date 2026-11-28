@@ -22,7 +22,8 @@ export const SepayWebhookPayload = z
     transactionDate: z.string(),
     accountNumber: z.string(),
     content: z.string(),
-    transferAmount: z.number().int(),
+    // Không âm: số âm sẽ TRỪ số dư mà tầng ghi sổ không để lại bút toán nào.
+    transferAmount: z.number().int().nonnegative(),
     transferType: z.string(),
   })
   .loose();

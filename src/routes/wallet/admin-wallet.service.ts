@@ -3,6 +3,8 @@ import {
   WalletDirection,
   type WalletTransactionTypeValue,
 } from '../../shared/constants/wallet.constant.ts';
+import { Transactional } from '../../shared/decorators/transactional.decorator.ts';
+import { TransactionService } from '../../shared/services/transaction.service.ts';
 import { getPagination } from '../../shared/utils/pagination.ts';
 import { WalletUserNotFoundException } from './wallet.error.ts';
 import type {
@@ -12,11 +14,16 @@ import type {
   ReconciliationOutputType,
   UserWalletOutputType,
 } from './wallet.model.ts';
-import { WalletRepo, type AdminLedgerRow } from './wallet.repo.ts';
+import { WalletRepo } from './wallet.repo.ts';
 
 @Injectable()
 export class AdminWalletService {
-  constructor(@Inject(WalletRepo) private readonly walletRepo: WalletRepo) {}
+  // transactionService PHẢI nằm đúng tên này: @Transactional đọc nó khỏi instance và ném
+  // ngay lúc chạy nếu thiếu, dù build vẫn xanh.
+  constructor(
+    @Inject(WalletRepo) private readonly walletRepo: WalletRepo,
+    @Inject(TransactionService) private readonly transactionService: TransactionService,
+  ) {}
 
   // ---- Sổ cái toàn hệ thống ----
 
@@ -31,8 +38,9 @@ export class AdminWalletService {
       take,
     });
 
+    // ADMIN_LEDGER_SELECT trả về đúng các cột của AdminLedgerEntryOutput, không cần ánh xạ lại.
     return {
-      items: rows.map((row) => this.toEntry(row)),
+      items: rows,
       totalItems,
       page,
       pageSize,
@@ -42,6 +50,10 @@ export class AdminWalletService {
 
   // ---- Ví một người dùng ----
 
+  // RepeatableRead chứ không phải transaction trần: mặc định READ COMMITTED cấp ảnh chụp
+  // mới cho TỪNG câu lệnh, nên ba lần đọc vẫn lệch nhau. Bất biến totalIn - totalOut =
+  // balance mà bảng này hứa chỉ đúng khi cả ba cùng nhìn một ảnh chụp.
+  @Transactional({ isolationLevel: 'RepeatableRead' })
   async getUserWallet(input: {
     userId: string;
     query: GetUserWalletInputType;
@@ -79,7 +91,7 @@ export class AdminWalletService {
         totalIn: sum(inRows),
         totalOut: sum(outRows),
       },
-      items: rows.map((row) => this.toEntry(row)),
+      items: rows,
       totalItems,
       page,
       pageSize,
@@ -147,22 +159,4 @@ export class AdminWalletService {
     };
   }
 
-  private toEntry(row: AdminLedgerRow) {
-    return {
-      id: row.id,
-      userId: row.userId,
-      systemAccount: row.systemAccount,
-      type: row.type,
-      direction: row.direction,
-      amount: row.amount,
-      balanceAfter: row.balanceAfter,
-      orderId: row.orderId,
-      topUpTransactionId: row.topUpTransactionId,
-      withdrawalRequestId: row.withdrawalRequestId,
-      transferId: row.transferId,
-      note: row.note,
-      createdById: row.createdById,
-      createdAt: row.createdAt,
-    };
-  }
 }

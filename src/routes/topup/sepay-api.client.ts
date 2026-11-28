@@ -7,6 +7,8 @@ type SepayTransactionListResponse = {
   transactions?: unknown[];
 };
 
+const SEPAY_REQUEST_TIMEOUT_MS = 10_000;
+
 /**
  * Shape of a single item from Sepay's `GET /userapi/transactions/list` — this
  * is a DIFFERENT shape than the webhook push payload (snake_case, separate
@@ -43,11 +45,14 @@ export class SepayApiClient {
       headers: {
         Authorization: `Bearer ${envConfig.SEPAY_API_TOKEN}`,
       },
+      // Không có hạn thì một lần gọi treo sẽ giữ job đối soát lại vô thời hạn.
+      signal: AbortSignal.timeout(SEPAY_REQUEST_TIMEOUT_MS),
     });
 
+    // Ném chứ không trả mảng rỗng: "Sepay hỏng" phải phân biệt được với "không có gì mới",
+    // nếu không thì webhook trượt sẽ không bao giờ được vớt lại mà vẫn im lặng.
     if (!response.ok) {
-      this.logger.error(`Sepay transaction list request failed: ${response.status}`);
-      return [];
+      throw new Error(`Sepay transaction list request failed: ${response.status}`);
     }
 
     const body = (await response.json()) as SepayTransactionListResponse;

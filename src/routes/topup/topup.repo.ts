@@ -39,9 +39,15 @@ export class TopUpRepo {
     });
   }
 
-  findPendingByReferenceCode(referenceCode: string) {
+  // Một truy vấn cho mọi mã ứng viên trong nội dung chuyển khoản, không phải mỗi mã một
+  // lượt đi về database. Mã cũ nhất thắng khi có nhiều mã khớp, để kết quả không tuỳ ý.
+  findPendingByReferenceCodes(referenceCodes: string[]) {
     return this.prisma.topUpTransaction.findFirst({
-      where: { referenceCode, status: TopUpTransactionStatus.PENDING },
+      where: {
+        referenceCode: { in: referenceCodes },
+        status: TopUpTransactionStatus.PENDING,
+      },
+      orderBy: { createdAt: 'asc' },
     });
   }
 
@@ -70,25 +76,6 @@ export class TopUpRepo {
         creditedAt: new Date(),
       },
     });
-  }
-
-  // Returns the balance from the statement that changed it. Reading it back with a
-  // separate SELECT would open a race: two concurrent credits would read the same value.
-  async incrementProfileBalance({
-    userId,
-    amount,
-  }: {
-    userId: string;
-    amount: bigint;
-  }): Promise<bigint> {
-    const row = await this.prisma.profile.update({
-      where: { userId },
-      data: {
-        balance: { increment: amount },
-      },
-      select: { balance: true },
-    });
-    return row.balance;
   }
 
   createUnmatched({

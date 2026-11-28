@@ -119,19 +119,23 @@ export class WalletRepo {
 
   // Không điều kiện: một khoản cộng không có cận dưới nào để vi phạm. Trả về số dư ngay từ
   // câu lệnh đã đổi nó — đọc lại bằng SELECT riêng là mở một cửa sổ tranh chấp.
+  //
+  // updateManyAndReturn chứ không update, cùng hình dạng với tryDebitSystemAccount: thiếu
+  // dòng tài khoản sàn là null để người gọi đặt tên lỗi, thay vì P2025 thành 500 cho mọi
+  // đơn hàng.
   async creditSystemAccount({
     type = SystemAccountType.PLATFORM_REVENUE,
     amount,
   }: {
     type?: SystemAccountTypeValue;
     amount: bigint;
-  }): Promise<bigint> {
-    const row = await this.prisma.systemAccount.update({
+  }): Promise<bigint | null> {
+    const rows = await this.prisma.systemAccount.updateManyAndReturn({
       where: { type },
       data: { balance: { increment: amount }, updatedAt: new Date() },
       select: { balance: true },
     });
-    return row.balance;
+    return rows[0]?.balance ?? null;
   }
 
   // Điều kiện nằm trong chính câu lệnh. Không dòng nào bị ảnh hưởng nghĩa là tài khoản của
@@ -185,15 +189,6 @@ export class WalletRepo {
       select: { balance: true },
     });
     return rows[0]?.balance ?? null;
-  }
-
-  findSystemAccountBalance(
-    type: SystemAccountTypeValue = SystemAccountType.PLATFORM_REVENUE,
-  ): Promise<{ balance: bigint } | null> {
-    return this.prisma.systemAccount.findUnique({
-      where: { type },
-      select: { balance: true },
-    });
   }
 
   // ---- Quản trị viên: sổ cái toàn hệ thống (spec 013) ----
@@ -280,6 +275,9 @@ export class WalletRepo {
   // Bốn phép (a)(b)(c)(d) trả về DANH SÁCH DÒNG VI PHẠM chứ không chỉ đếm, để bảng nêu được
   // đích danh thay vì chỉ nói "có lỗi".
   //
+  // (c) dùng LEFT JOIN: với INNER JOIN, một đơn KHÔNG có bút toán nào rơi khỏi phép kiểm —
+  // đúng cái hỏng mà phép kiểm này sinh ra để bắt. Đơn 0 đồng vẫn sạch vì 0 <> 0 là sai.
+  //
   // Đây là route đắt nhất hệ thống — sáu truy vấn quét toàn bảng. Ở quy mô hiện tại không
   // đáng kể, nhưng sẽ xấu dần. Khi chậm thì việc đúng là chạy định kỳ và lưu kết quả.
   async runReconciliation() {
@@ -307,7 +305,7 @@ export class WalletRepo {
       this.prisma.$queryRaw<Record<string, unknown>[]>`
         SELECT o.id, o."totalAmount"::text, o."publisherAmount"::text, o."commissionAmount"::text
         FROM "Order" o
-        JOIN "WalletTransaction" w ON w."orderId" = o.id
+        LEFT JOIN "WalletTransaction" w ON w."orderId" = o.id
         GROUP BY o.id, o."totalAmount", o."publisherAmount", o."commissionAmount"
         HAVING SUM(CASE WHEN w.type = 'PURCHASE' THEN w.amount ELSE 0 END) <> o."totalAmount"
             OR SUM(CASE WHEN w.type = 'EARNING' THEN w.amount ELSE 0 END) <> o."publisherAmount"

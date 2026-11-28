@@ -247,10 +247,14 @@ toán — dùng `BigInt` hoặc thư viện decimal, chỉ format khi hiển th�
 **`offers` chỉ có ở detail.** Màn list chỉ có `minimumSubscriptionOffer`; muốn hiện đủ bảng giá thì
 phải gọi detail.
 
-**Dữ liệu text đến từ bản đã duyệt.** `name`, `slug`, `shortDescription`, `description`,
-`usageInstructions` và `media` lấy từ snapshot của submission đã được admin duyệt, không phải bản
-publisher đang sửa. Publisher đổi nội dung thì ngoài marketplace vẫn giữ bản cũ cho tới khi
-submission mới được duyệt.
+**Text đến từ bản đã duyệt, ảnh thì không.** `name`, `slug`, `shortDescription`, `description`,
+`usageInstructions` lấy từ snapshot của submission đã được admin duyệt, không phải bản publisher
+đang sửa — đổi nội dung thì ngoài marketplace vẫn giữ bản cũ cho tới khi submission mới được duyệt.
+
+Riêng `media` đọc thẳng dữ liệu hiện tại của product, **không** qua snapshot: publisher thay ảnh là
+marketplace đổi ngay, không cần submission mới và không qua duyệt. Hệ quả cho client: `staticId`
+của một ảnh có thể đổi bất cứ lúc nào, đừng cache vĩnh viễn — và `id` của phần tử `media` cũng đổi
+theo mỗi lần publisher lưu, nên đừng dùng nó làm khoá bền.
 
 **Hiện tại list trả rỗng trên staging.** Database chưa có sản phẩm nào `ACTIVE` kèm gói
 `SUBSCRIPTION`, nên `items: []` là đúng, không phải lỗi API.

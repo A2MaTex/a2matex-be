@@ -7,6 +7,7 @@ import type { CacheProvider } from '../../shared/infrastructure/cache/cache.inte
 import { TransactionService } from '../../shared/services/transaction.service.ts';
 import { isUniqueConstraintPrismaError } from '../../shared/utils/prisma.ts';
 import { SystemSettingService } from '../system-setting/system-setting.service.ts';
+import { WalletRepo } from '../wallet/wallet.repo.ts';
 import { WalletService } from '../wallet/wallet.service.ts';
 import type { SepayWebhookPayloadType } from './topup.model.ts';
 import { TopUpRepo } from './topup.repo.ts';
@@ -15,6 +16,19 @@ const REFERENCE_CODE_LENGTH = 8;
 const REFERENCE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_REFERENCE_CODE_RETRIES = 5;
 const SEPAY_INCOMING_TRANSFER_TYPE = 'in';
+
+// Quét TRÙNG LẮP bằng lookahead, không phải `match` thường: ngân hàng nối tiền tố vào mã
+// mà không có dấu cách thì một lượt quét không trùng lắp chỉ thấy tám ký tự đầu và bỏ sót
+// mã thật. Lớp ký tự chính là bảng chữ sinh mã, nên mọi chuỗi không thể là mã bị loại
+// trước khi tốn một lượt đi database.
+const REFERENCE_CODE_PATTERN = new RegExp(
+  `(?=([${REFERENCE_CODE_ALPHABET}]{${REFERENCE_CODE_LENGTH}}))`,
+  'g',
+);
+
+// Hồ sơ người nhận đã bị xoá mềm. Ném ra để huỷ cả việc đánh dấu CREDITED, rồi khoản tiền
+// rơi về UNMATCHED cho quản trị viên xử lý tay.
+const RECIPIENT_PROFILE_MISSING = new Error('Top-up recipient profile is missing');
 
 @Injectable()
 export class TopUpService {
@@ -26,6 +40,7 @@ export class TopUpService {
     @Inject(TransactionService) private readonly transactionService: TransactionService,
     @Inject(SystemSettingService) private readonly systemSettingService: SystemSettingService,
     @Inject(WalletService) private readonly walletService: WalletService,
+    @Inject(WalletRepo) private readonly walletRepo: WalletRepo,
   ) {}
 
   async createTopUpRequest({ userId, amount }: { userId: string; amount: number }) {
@@ -107,18 +122,25 @@ export class TopUpService {
       return;
     }
 
+    // Số tiền phải dương. Một giá trị âm lọt qua đây sẽ TRỪ số dư mà không để lại bút toán
+    // nào, vì tầng ghi sổ coi mọi biến động không dương là không có gì để ghi.
+    const receivedAmount = BigInt(payload.transferAmount);
+    if (receivedAmount <= 0n) {
+      this.logger.error(`Ignored a Sepay transaction with a non-positive amount: ${payload.id}`);
+      return;
+    }
+
     const existing = await this.topUpRepo.findByProviderTransactionId(payload.id);
     if (existing) {
       return;
     }
 
-    const receivedAmount = BigInt(payload.transferAmount);
     const matched = await this.findPendingRequestInContent(payload.content);
 
-    if (matched) {
-      const credited = await this.creditTopUp({
+    if (matched?.userId) {
+      const credited = await this.creditMatched({
         topUpTransactionId: matched.id,
-        userId: matched.userId as string,
+        userId: matched.userId,
         receivedAmount,
         providerTransactionId: payload.id,
         rawContent: payload.content,
@@ -128,27 +150,61 @@ export class TopUpService {
       }
     }
 
-    await this.topUpRepo.createUnmatched({
+    await this.createUnmatchedOnce({
       receivedAmount,
       providerTransactionId: payload.id,
       rawContent: payload.content,
     });
   }
 
-  private async findPendingRequestInContent(content: string) {
-    const candidateCodes = content.toUpperCase().match(/[A-Z0-9]{8}/g);
+  private async creditMatched(input: {
+    topUpTransactionId: string;
+    userId: string;
+    receivedAmount: bigint;
+    providerTransactionId: string;
+    rawContent: string;
+  }): Promise<boolean> {
+    try {
+      return await this.creditTopUp(input);
+    } catch (error) {
+      if (error !== RECIPIENT_PROFILE_MISSING) {
+        throw error;
+      }
+      this.logger.error(
+        `Top-up recipient profile is missing topUpTransactionId=${input.topUpTransactionId}`,
+      );
+      return false;
+    }
+  }
 
-    if (!candidateCodes) {
+  // providerTransactionId là duy nhất: một lần giao hàng song song đã ghi dòng này rồi thì
+  // đó là kết quả mong muốn, không phải lỗi để trả 500 và bắt Sepay gửi lại mãi.
+  private async createUnmatchedOnce(input: {
+    receivedAmount: bigint;
+    providerTransactionId: string;
+    rawContent: string;
+  }): Promise<void> {
+    try {
+      await this.topUpRepo.createUnmatched(input);
+    } catch (error) {
+      if (!isUniqueConstraintPrismaError(error)) {
+        throw error;
+      }
+    }
+  }
+
+  private findPendingRequestInContent(content: string) {
+    const candidateCodes = [
+      ...new Set(
+        Array.from(content.toUpperCase().matchAll(REFERENCE_CODE_PATTERN), (match) => match[1]),
+      ),
+    ];
+
+    if (candidateCodes.length === 0) {
       return null;
     }
 
-    for (const code of candidateCodes) {
-      const pending = await this.topUpRepo.findPendingByReferenceCode(code);
-      if (pending) {
-        return pending;
-      }
-    }
-    return null;
+    return this.topUpRepo.findPendingByReferenceCodes(candidateCodes);
   }
 
   @Transactional()
@@ -176,10 +232,16 @@ export class TopUpService {
       return false;
     }
 
-    const balanceAfter = await this.topUpRepo.incrementProfileBalance({
+    // WalletRepo, không phải một bản sao trong repo này: nó lọc deletedAt và trả null thay
+    // vì ném, đúng kỷ luật mà mọi đường tiền khác đã dùng.
+    const balanceAfter = await this.walletRepo.creditUserBalance({
       userId,
       amount: receivedAmount,
     });
+    if (balanceAfter === null) {
+      throw RECIPIENT_PROFILE_MISSING;
+    }
+
     await this.walletService.recordTopUp({
       userId,
       topUpTransactionId,

@@ -16,9 +16,10 @@ import type {
 } from './wallet.model.ts';
 import {
   SystemAccountInsufficientFundsException,
+  SystemAccountNotFoundException,
   WalletGrantRecipientNotFoundException,
 } from './wallet.error.ts';
-import { WalletRepo, type WalletTransactionRow } from './wallet.repo.ts';
+import { WalletRepo } from './wallet.repo.ts';
 
 // Ghi sổ cho các module khác gọi. Mọi hàm ở đây chạy BÊN TRONG transaction mà module gọi đã
 // mở bằng @Transactional() — PrismaService.getClient() tự nhận transaction đang mở, nên
@@ -35,8 +36,15 @@ export class WalletService {
 
   // Biến động 0 đồng không để lại dòng nào (FR-007): hàng miễn phí và đơn có tỉ lệ hoa hồng
   // bằng 0 không làm số dư đổi, nên không có gì để ghi.
+  //
+  // Số ÂM thì ném, không bỏ qua: dấu nằm ở direction chứ không ở số tiền, nên một số âm là
+  // lỗi lập trình hoặc dữ liệu hỏng. Bỏ qua nó sẽ đổi số dư mà không để lại bút toán nào —
+  // đúng dạng lệch vĩnh viễn mà phép đối soát (a) không chỉ ra được nguyên nhân.
   private isNoop(amount: bigint): boolean {
-    return amount <= 0n;
+    if (amount < 0n) {
+      throw new Error(`Wallet entry amount must not be negative: ${amount}`);
+    }
+    return amount === 0n;
   }
 
   async recordTopUp(input: {
@@ -140,6 +148,9 @@ export class WalletService {
   async recordCommission(input: { orderId: string; amount: bigint }): Promise<void> {
     if (this.isNoop(input.amount)) return;
     const balanceAfter = await this.walletRepo.creditSystemAccount({ amount: input.amount });
+    if (balanceAfter === null) {
+      throw SystemAccountNotFoundException;
+    }
     await this.walletRepo.insertEntry({
       type: WalletTransactionType.COMMISSION,
       direction: WalletDirection.CREDIT,
@@ -163,26 +174,13 @@ export class WalletService {
     const { page, pageSize, skip, take } = getPagination(query);
     const { items, totalItems } = await this.walletRepo.findManyByUserId({ userId, skip, take });
 
+    // Select của repo trả về đúng các cột của WalletTransactionOutput, không cần ánh xạ lại.
     return {
-      items: items.map((row) => this.toOutput(row)),
+      items,
       totalItems,
       page,
       pageSize,
       totalPages: Math.ceil(totalItems / pageSize),
-    };
-  }
-
-  private toOutput(row: WalletTransactionRow) {
-    return {
-      id: row.id,
-      type: row.type,
-      direction: row.direction,
-      amount: row.amount,
-      balanceAfter: row.balanceAfter,
-      orderId: row.orderId,
-      topUpTransactionId: row.topUpTransactionId,
-      note: row.note,
-      createdAt: row.createdAt,
     };
   }
 
@@ -264,6 +262,9 @@ export class WalletService {
     createdById: string;
   }): Promise<IssueCreditOutputType> {
     const balanceAfter = await this.walletRepo.creditSystemAccount({ amount: input.amount });
+    if (balanceAfter === null) {
+      throw SystemAccountNotFoundException;
+    }
     const entry = await this.walletRepo.insertEntry({
       type: WalletTransactionType.ISSUED_CREDIT,
       direction: WalletDirection.CREDIT,

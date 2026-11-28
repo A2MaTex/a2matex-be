@@ -12,10 +12,7 @@ import {
   GrantToUserOutput,
   IssueCreditInput,
   IssueCreditOutput,
-  WalletTransactionOutput,
 } from './wallet.model.ts';
-
-export class WalletTransactionOutputDTO extends createZodDto(WalletTransactionOutput) {}
 
 export class GetMyWalletTransactionsInputDTO extends createZodDto(GetMyWalletTransactionsInput) {}
 export class GetMyWalletTransactionsOutputDTO extends createZodDto(GetMyWalletTransactionsOutput) {}

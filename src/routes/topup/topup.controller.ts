@@ -2,7 +2,7 @@ import { Body, Controller, HttpCode, Inject, Post, UseGuards } from '@nestjs/com
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ZodResponse } from 'nestjs-zod';
 import { ActiveUser } from '../../shared/decorators/active-user.decorator.ts';
-import { IsPublic } from '../../shared/decorators/auth.decorator.ts';
+import { IsPublic, SkipPermissionCheck } from '../../shared/decorators/auth.decorator.ts';
 import {
   CreateTopUpRequestInputDTO,
   CreateTopUpRequestOutputDTO,
@@ -16,8 +16,11 @@ import { TopUpService } from './topup.service.ts';
 export class TopUpController {
   constructor(@Inject(TopUpService) private readonly topUpService: TopUpService) {}
 
+  // create-permissions.ts chỉ cấp quyền cho ADMIN, nên gác quyền ở đây là trả 403 cho mọi
+  // khách. userId lấy từ token, không có tham số nào chạm sang ví người khác.
   @Post()
   @ApiBearerAuth('access-token')
+  @SkipPermissionCheck()
   @ZodResponse({ type: CreateTopUpRequestOutputDTO })
   createTopUpRequest(
     @Body() body: CreateTopUpRequestInputDTO,
