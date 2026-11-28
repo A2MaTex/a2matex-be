@@ -62,13 +62,13 @@ model User {
   updatedTerms                                        Term[]                          @relation("Term_updatedByIdToUser")
   identities                                          UserIdentity[]
   userRoles                                           UserRole[]
-  recordedWalletTransactions                          WalletTransaction[]   @relation("WalletTransactionCreatedBy")
-  walletTransactions                                  WalletTransaction[]   @relation("WalletTransactionAccount")
-  withdrawalRequests                                  WithdrawalRequest[]   @relation("WithdrawalRequestPublisher")
-  processedWithdrawalRequests                         WithdrawalRequest[]   @relation("WithdrawalRequestProcessedBy")
-  WorkflowRevision_WorkflowRevision_createdByIdToUser WorkflowRevision[]    @relation("WorkflowRevision_createdByIdToUser")
-  WorkflowRevision_WorkflowRevision_deletedByIdToUser WorkflowRevision[]    @relation("WorkflowRevision_deletedByIdToUser")
-  WorkflowRevision_WorkflowRevision_updatedByIdToUser WorkflowRevision[]    @relation("WorkflowRevision_updatedByIdToUser")
+  recordedWalletTransactions                          WalletTransaction[]             @relation("WalletTransactionCreatedBy")
+  walletTransactions                                  WalletTransaction[]             @relation("WalletTransactionAccount")
+  processedWithdrawalRequests                         WithdrawalRequest[]             @relation("WithdrawalRequestProcessedBy")
+  withdrawalRequests                                  WithdrawalRequest[]             @relation("WithdrawalRequestPublisher")
+  WorkflowRevision_WorkflowRevision_createdByIdToUser WorkflowRevision[]              @relation("WorkflowRevision_createdByIdToUser")
+  WorkflowRevision_WorkflowRevision_deletedByIdToUser WorkflowRevision[]              @relation("WorkflowRevision_deletedByIdToUser")
+  WorkflowRevision_WorkflowRevision_updatedByIdToUser WorkflowRevision[]              @relation("WorkflowRevision_updatedByIdToUser")
 }
 
 model Profile {
@@ -699,6 +699,56 @@ model Entitlement {
   @@index([productId])
 }
 
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model ExecutionLease {
+  id                            String                          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  executionId                   String                          @unique @db.Uuid
+  userId                        String                          @db.Uuid
+  productId                     String                          @db.Uuid
+  entitlementId                 String                          @db.Uuid
+  productReleaseId              String                          @db.Uuid
+  packageHash                   String                          @db.VarChar(64)
+  runtimeSessionId              String                          @db.Uuid
+  runtimeKeyThumbprint          String                          @db.VarChar(64)
+  currentLeaseId                String                          @unique @db.Uuid
+  sequence                      Int                             @default(1)
+  signingKeyId                  String                          @db.VarChar(64)
+  issuedAt                      DateTime                        @db.Timestamptz(6)
+  refreshAfter                  DateTime                        @db.Timestamptz(6)
+  expiresAt                     DateTime                        @db.Timestamptz(6)
+  createdAt                     DateTime                        @default(now()) @db.Timestamptz(6)
+  updatedAt                     DateTime?                       @db.Timestamptz(6)
+  deletedAt                     DateTime?                       @db.Timestamptz(6)
+  ExecutionAuthorizationRequest ExecutionAuthorizationRequest[]
+  Entitlement                   Entitlement                     @relation(fields: [entitlementId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Product                       Product                         @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ProductRelease                ProductRelease                  @relation(fields: [productReleaseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User                          User                            @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model ExecutionAuthorizationRequest {
+  id                 String                             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId             String                             @db.Uuid
+  requestId          String                             @db.Uuid
+  operation          ExecutionAuthorizationOperation
+  requestFingerprint String                             @db.VarChar(64)
+  state              ExecutionAuthorizationRequestState @default(RESERVED)
+  ownerToken         String?                            @db.Uuid
+  reservedUntil      DateTime?                          @db.Timestamptz(6)
+  leaseFamilyId      String?                            @db.Uuid
+  leaseId            String?                            @db.Uuid
+  retainUntil        DateTime                           @db.Timestamptz(6)
+  createdAt          DateTime                           @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime?                          @db.Timestamptz(6)
+  deletedAt          DateTime?                          @db.Timestamptz(6)
+  ExecutionLease     ExecutionLease?                    @relation(fields: [leaseFamilyId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User               User                               @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([userId, requestId], map: "ExecutionAuthorizationRequest_user_request_key")
+  @@index([retainUntil])
+}
+
 /// One purchase of one Product paid from the customer's balance. Immutable once written:
 /// there is no update path, no soft delete, and the customer is the creator.
 /// "offerSnapshot" keeps the commercial terms as they were when the customer paid, so later
@@ -752,29 +802,29 @@ model SystemAccount {
 /// nên một lần chuyển khoản để lại hai dòng ngược chiều nhau cùng một transferId.
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model WalletTransaction {
-  id                 String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId             String?               @db.Uuid
-  systemAccount      SystemAccountType?
-  type               WalletTransactionType
-  direction          WalletDirection
+  id                  String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId              String?               @db.Uuid
+  systemAccount       SystemAccountType?
+  type                WalletTransactionType
+  direction           WalletDirection
   /// Luôn dương. Dấu nằm ở "direction", không nằm ở số tiền.
-  amount             BigInt
+  amount              BigInt
   /// Số dư của tài khoản ngay sau bút toán này. Lấy từ chính thao tác đã đổi số dư.
-  balanceAfter       BigInt
-  orderId            String?               @db.Uuid
-  topUpTransactionId String?               @unique(map: "WalletTransaction_topUp_key", where: raw("(\"topUpTransactionId\" IS NOT NULL)")) @db.Uuid
-  withdrawalRequestId String?              @db.Uuid
+  balanceAfter        BigInt
+  orderId             String?               @db.Uuid
+  topUpTransactionId  String?               @unique(map: "WalletTransaction_topUp_key", where: raw("(\"topUpTransactionId\" IS NOT NULL)")) @db.Uuid
   /// Nối hai chân của một lần chuyển khoản. Chỉ và luôn có với ADMIN_GRANT.
-  transferId         String?               @db.Uuid
-  note               String?
-  createdById        String?               @db.Uuid
-  createdAt          DateTime              @default(now()) @db.Timestamptz(6)
-  createdBy          User?                 @relation("WalletTransactionCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  order              Order?                @relation(fields: [orderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  account            SystemAccount?        @relation(fields: [systemAccount], references: [type], onDelete: NoAction, onUpdate: NoAction)
-  topUpTransaction   TopUpTransaction?     @relation(fields: [topUpTransactionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  withdrawalRequest  WithdrawalRequest?    @relation(fields: [withdrawalRequestId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  user               User?                 @relation("WalletTransactionAccount", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  transferId          String?               @db.Uuid
+  note                String?
+  createdById         String?               @db.Uuid
+  createdAt           DateTime              @default(now()) @db.Timestamptz(6)
+  withdrawalRequestId String?               @db.Uuid
+  createdBy           User?                 @relation("WalletTransactionCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  order               Order?                @relation(fields: [orderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  account             SystemAccount?        @relation(fields: [systemAccount], references: [type], onDelete: NoAction, onUpdate: NoAction)
+  topUpTransaction    TopUpTransaction?     @relation(fields: [topUpTransactionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  user                User?                 @relation("WalletTransactionAccount", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  withdrawalRequest   WithdrawalRequest?    @relation(fields: [withdrawalRequestId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@unique([orderId, type], map: "WalletTransaction_order_type_key", where: raw("(\"orderId\" IS NOT NULL)"))
   @@unique([transferId, direction], map: "WalletTransaction_transfer_leg_key", where: raw("(\"transferId\" IS NOT NULL)"))
@@ -788,26 +838,26 @@ model WalletTransaction {
 /// chỉ đổi hình thức. Không có deletedAt: đây là chứng từ tiền, CANCELLED là cách huỷ.
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model WithdrawalRequest {
-  id                String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  publisherUserId   String                  @db.Uuid
-  amount            BigInt
-  status            WithdrawalRequestStatus @default(PENDING)
+  id                 String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  publisherUserId    String                  @db.Uuid
+  amount             BigInt
+  status             WithdrawalRequestStatus @default(PENDING)
   /// Bản chụp, không phải tham chiếu: đổi thông tin ngân hàng về sau không được làm đổi
   /// chứng từ của đơn đã chi.
-  bankAccountNumber String                  @db.VarChar(50)
-  bankName          String                  @db.VarChar(255)
-  bankAccountHolder String                  @db.VarChar(255)
-  idempotencyKey    String                  @db.Uuid
+  bankAccountNumber  String                  @db.VarChar(50)
+  bankName           String                  @db.VarChar(255)
+  bankAccountHolder  String                  @db.VarChar(255)
+  idempotencyKey     String                  @db.Uuid
   /// Quản trị viên nhập tay sau khi chuyển khoản. Lát cắt này chỉ khai chỗ chứa.
-  bankTransferRef   String?
-  rejectionReason   String?
+  bankTransferRef    String?
+  rejectionReason    String?
   /// Mốc neo của quy tắc 24 giờ.
-  createdAt         DateTime                @default(now()) @db.Timestamptz(6)
-  processedAt       DateTime?               @db.Timestamptz(6)
-  processedById     String?                 @db.Uuid
-  processedBy       User?                   @relation("WithdrawalRequestProcessedBy", fields: [processedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  publisher         User                    @relation("WithdrawalRequestPublisher", fields: [publisherUserId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  createdAt          DateTime                @default(now()) @db.Timestamptz(6)
+  processedAt        DateTime?               @db.Timestamptz(6)
+  processedById      String?                 @db.Uuid
   walletTransactions WalletTransaction[]
+  processedBy        User?                   @relation("WithdrawalRequestProcessedBy", fields: [processedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  publisher          User                    @relation("WithdrawalRequestPublisher", fields: [publisherUserId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@unique([publisherUserId, idempotencyKey], map: "WithdrawalRequest_publisher_idempotency_key")
   @@index([publisherUserId, createdAt(sort: Desc)], map: "WithdrawalRequest_publisher_createdAt_idx")
