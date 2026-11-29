@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ANDROID_NODE_DEFINITIONS } from '../../node-catalog/definitions/android-node-definitions.ts';
 import { BASIC_NODE_DEFINITIONS } from '../../node-catalog/definitions/basic-node-definitions.ts';
+import { AndroidKeyCode } from '../../node-catalog/node-catalog.constant.ts';
 import type { WorkflowCompilerRepo } from '../../workflow-compiler/workflow-compiler.repo.ts';
 import { WorkflowCompilerService } from '../../workflow-compiler/workflow-compiler.service.ts';
 import {
@@ -184,6 +185,182 @@ const EMPTY_SCHEMA = {
   required: [],
   additionalProperties: false as const,
 };
+
+describe('Key Event authoring and compilation', () => {
+  const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);
+
+  function graph(config: EditorGraphType['nodes'][number]['config'], type = 'android.key_event') {
+    return EditorGraph.parse({
+      schemaVersion: 1,
+      entryNodeId: 'start',
+      nodes: [
+        {
+          id: 'start',
+          type: 'flow.start',
+          config: {},
+          bindings: {},
+          errorPolicy: 'STOP',
+          editor: { x: 0, y: 0 },
+        },
+        { id: 'key', type, config, bindings: {}, errorPolicy: 'STOP', editor: { x: 200, y: 0 } },
+        {
+          id: 'end',
+          type: 'flow.end',
+          config: {},
+          bindings: {},
+          errorPolicy: 'STOP',
+          editor: { x: 400, y: 0 },
+        },
+      ],
+      edges: [
+        { id: 'e1', sourceNodeId: 'start', sourcePort: 'success', targetNodeId: 'key' },
+        { id: 'e2', sourceNodeId: 'key', sourcePort: 'success', targetNodeId: 'end' },
+      ],
+    });
+  }
+
+  it.each(Object.values(AndroidKeyCode))('compiles %s without coercion or bindings', (keyCode) => {
+    const result = compiler.compileWorkflow(
+      graph({ keyCode }),
+      EMPTY_SCHEMA,
+      BASIC_NODE_DEFINITIONS,
+    );
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.runtimeIr.minimumRuntimeVersion).toBe('0.1.1');
+    expect(result.runtimeIr.nodes.find(({ id }) => id === 'key')).toEqual({
+      id: 'key',
+      type: 'android.key_event',
+      runtimeHandler: 'android.key_event',
+      config: { keyCode },
+      inputs: {},
+      timeoutMs: 30_000,
+      retryPolicy: { maxAttempts: 1, delayMs: 0 },
+      errorPolicy: 'STOP',
+    });
+  });
+
+  it.each<{
+    name: string;
+    config: EditorGraphType['nodes'][number]['config'];
+    field?: string;
+  }>([
+    { name: 'missing', config: {} },
+    { name: 'null', config: { keyCode: null } },
+    { name: 'number', config: { keyCode: 66 } },
+    { name: 'numeric string', config: { keyCode: '66' } },
+    { name: 'empty', config: { keyCode: '' } },
+    { name: 'whitespace', config: { keyCode: ' ' } },
+    { name: 'lowercase', config: { keyCode: 'keycode_enter' } },
+    { name: 'alias', config: { keyCode: 'ENTER' } },
+    { name: 'padded key', config: { keyCode: ' KEYCODE_ENTER ' } },
+    { name: 'IME action', config: { keyCode: 'IME_ACTION_SEARCH' } },
+    { name: 'unlisted Android key', config: { keyCode: 'KEYCODE_POWER' } },
+    { name: 'extra config', config: { keyCode: 'KEYCODE_ENTER', repeat: 2 }, field: 'repeat' },
+  ])('rejects $name through ordinary field validation', ({ config, field }) => {
+    const source = graph(config);
+    const errors = validateEditorGraphCatalog(source, BASIC_NODE_DEFINITIONS);
+    expect(errors).toEqual([
+      expect.objectContaining({
+        code: 'NODE_CONFIG_INVALID',
+        nodeId: 'key',
+        path: ['nodes', 1, 'config', field ?? 'keyCode'],
+      }),
+    ]);
+    const result = compiler.compileWorkflow(source, EMPTY_SCHEMA, BASIC_NODE_DEFINITIONS);
+    expect(result.success).toBe(false);
+    expect(result.validation.errors).toEqual(errors);
+  });
+
+  it('rejects bindings instead of treating keyCode as a dynamic input', () => {
+    const source = graph({ keyCode: AndroidKeyCode.ENTER });
+    source.nodes[1].bindings.keyCode = { kind: 'LITERAL', value: AndroidKeyCode.SEARCH };
+    expect(validateEditorGraphCatalog(source, BASIC_NODE_DEFINITIONS)).toEqual([
+      expect.objectContaining({
+        code: 'NODE_VALUE_BINDING_INVALID',
+        path: ['nodes', 1, 'bindings', 'keyCode'],
+      }),
+    ]);
+    expect(compiler.compileWorkflow(source, EMPTY_SCHEMA, BASIC_NODE_DEFINITIONS).success).toBe(
+      false,
+    );
+  });
+
+  it('publishes no data fields for a later node to read', () => {
+    const source = graph({ keyCode: AndroidKeyCode.ENTER });
+    source.nodes.splice(2, 0, {
+      id: 'input',
+      type: 'android.input_text',
+      config: {},
+      bindings: { text: { kind: 'NODE_OUTPUT', nodeId: 'key', field: 'keyCode' } },
+      errorPolicy: 'STOP',
+      editor: { x: 300, y: 0 },
+    });
+    source.edges[1].targetNodeId = 'input';
+    source.edges.push({
+      id: 'e3',
+      sourceNodeId: 'input',
+      sourcePort: 'success',
+      targetNodeId: 'end',
+    });
+    expect(validateEditorGraphCatalog(source, BASIC_NODE_DEFINITIONS)).toEqual([
+      expect.objectContaining({
+        code: 'NODE_VALUE_BINDING_INVALID',
+        path: ['nodes', 2, 'bindings', 'text'],
+      }),
+    ]);
+  });
+
+  it('retains explicit timeout, retry and error routing, and rejects unknown ports', () => {
+    const source = graph({ keyCode: AndroidKeyCode.SEARCH });
+    Object.assign(source.nodes[1], {
+      timeoutMs: 1500,
+      retryPolicy: { maxAttempts: 2, delayMs: 25 },
+      errorPolicy: 'ERROR_BRANCH',
+    });
+    source.edges.push({
+      id: 'error',
+      sourceNodeId: 'key',
+      sourcePort: 'error',
+      targetNodeId: 'end',
+    });
+    const result = compiler.compileWorkflow(source, EMPTY_SCHEMA, BASIC_NODE_DEFINITIONS);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.runtimeIr.nodes.find(({ id }) => id === 'key')).toMatchObject({
+        timeoutMs: 1500,
+        retryPolicy: { maxAttempts: 2, delayMs: 25 },
+        errorPolicy: 'ERROR_BRANCH',
+      });
+    }
+    source.edges[2].sourcePort = 'search';
+    const invalid = compiler.compileWorkflow(source, EMPTY_SCHEMA, BASIC_NODE_DEFINITIONS);
+    expect(invalid.success).toBe(false);
+    expect(invalid.validation.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'EDGE_SOURCE_PORT_NOT_FOUND',
+          path: ['edges', 2, 'sourcePort'],
+        }),
+      ]),
+    );
+  });
+
+  it.each(['android.press_back', 'android.press_home'])('keeps %s unchanged', (type) => {
+    const result = compiler.compileWorkflow(graph({}, type), EMPTY_SCHEMA, BASIC_NODE_DEFINITIONS);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.runtimeIr.minimumRuntimeVersion).toBe('0.1.0');
+      expect(result.runtimeIr.nodes.find(({ id }) => id === 'key')).toMatchObject({
+        type,
+        runtimeHandler: type,
+        config: {},
+        inputs: {},
+        timeoutMs: 30_000,
+      });
+    }
+  });
+});
 
 function definition(
   type: string,

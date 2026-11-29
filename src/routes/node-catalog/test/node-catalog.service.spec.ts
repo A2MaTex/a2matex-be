@@ -26,6 +26,39 @@ function storedDefinition(type: string, minimumRuntimeVersion: string) {
 }
 
 describe('NodeCatalogService', () => {
+  it('adds Key Event only for supporting runtimes and preserves the old catalog hash', async () => {
+    const definitions = BASIC_NODE_DEFINITIONS.map((node) =>
+      storedDefinition(node.type, node.minimumRuntimeVersion),
+    );
+    const getActiveCatalog = vi.fn().mockResolvedValue(definitions);
+    const service = new NodeCatalogService({ getActiveCatalog } as unknown as NodeCatalogRepo);
+    const old = await service.getCatalog({ runtimeVersion: '0.1.0' });
+    const supported = await service.getCatalog({ runtimeVersion: '0.1.1' });
+
+    expect(old.nodes).toHaveLength(15);
+    expect(old.nodes.some(({ type }) => type === 'android.key_event')).toBe(false);
+    expect(supported.nodes).toHaveLength(16);
+    expect(
+      supported.nodes.find(({ type }) => type === 'android.key_event')?.configSchema.required,
+    ).toEqual(['keyCode']);
+    for (const result of [old, supported]) {
+      expect(result.nodes.map(({ type }) => type)).toEqual(
+        expect.arrayContaining(['android.press_back', 'android.press_home']),
+      );
+      expect(GetNodeCatalogOutput.safeParse(result).success).toBe(true);
+    }
+    expect(supported.catalogHash).not.toBe(old.catalogHash);
+    expect((await service.getCatalog({ runtimeVersion: '0.1.1' })).catalogHash).toBe(
+      supported.catalogHash,
+    );
+    getActiveCatalog.mockResolvedValue(
+      definitions.filter(({ type }) => type !== 'android.key_event'),
+    );
+    expect((await service.getCatalog({ runtimeVersion: '0.1.0' })).catalogHash).toBe(
+      old.catalogHash,
+    );
+  });
+
   it('returns only definitions supported by the requested Runtime version', async () => {
     const getActiveCatalog = vi
       .fn()

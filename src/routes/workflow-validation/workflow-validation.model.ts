@@ -65,14 +65,9 @@ export const EditorGraphNode = z
     timeoutMs: z.number().int().min(1).max(MAX_NODE_TIMEOUT_MS).optional(),
     retryPolicy: EditorGraphRetryPolicy.optional(),
     errorPolicy: z.enum([NodeErrorPolicy.STOP, NodeErrorPolicy.ERROR_BRANCH]),
-    editor: z
-      .object({
-        x: z.number().finite(),
-        y: z.number().finite(),
-        label: z.string().min(1).nullable().optional(),
-        description: z.string().min(1).nullable().optional(),
-      })
-      .strict(),
+    // Presentation metadata belongs to Studio. Preserve JSON properties without
+    // coupling validation/compilation to its canvas fields; IR omits this object.
+    editor: EditorGraphJsonObject,
   })
   .strict();
 

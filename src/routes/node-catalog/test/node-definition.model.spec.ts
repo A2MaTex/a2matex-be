@@ -1,5 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { BASIC_NODE_DEFINITIONS } from '../definitions/basic-node-definitions.ts';
+import {
+  AndroidKeyCode,
+  ANDROID_KEY_EVENT_MIN_RUNTIME_VERSION,
+  DEFAULT_ANDROID_NODE_TIMEOUT_MS,
+} from '../node-catalog.constant.ts';
 import { NodeDefinitionCatalogContract, NodeDefinitionContract } from '../node-definition.model.ts';
 
 const readFixture = (name: string) =>
@@ -30,11 +35,45 @@ describe('NodeDefinitionContract', () => {
     }
   });
 
-  it('validates all 15 predefined authoring nodes', () => {
+  it('validates all 16 predefined authoring nodes', () => {
     const result = NodeDefinitionCatalogContract.parse(BASIC_NODE_DEFINITIONS);
 
-    expect(result).toHaveLength(15);
-    expect(new Set(result.map(({ type }) => type)).size).toBe(15);
+    expect(result).toHaveLength(16);
+    expect(new Set(result.map(({ type }) => type)).size).toBe(16);
+  });
+
+  it('publishes the Key Event dropdown without changing navigation nodes', () => {
+    expect(Object.values(AndroidKeyCode)).toEqual([
+      'KEYCODE_ENTER',
+      'KEYCODE_SEARCH',
+      'KEYCODE_TAB',
+      'KEYCODE_BACK',
+      'KEYCODE_HOME',
+    ]);
+    const keyEvent = BASIC_NODE_DEFINITIONS.find(({ type }) => type === 'android.key_event');
+    expect(keyEvent).toMatchObject({
+      runtimeHandler: 'android.key_event',
+      minimumRuntimeVersion: ANDROID_KEY_EVENT_MIN_RUNTIME_VERSION,
+      defaultTimeoutMs: DEFAULT_ANDROID_NODE_TIMEOUT_MS,
+      configSchema: {
+        type: 'object',
+        properties: { keyCode: { type: 'string', enum: Object.values(AndroidKeyCode) } },
+        required: ['keyCode'],
+        additionalProperties: false,
+      },
+      inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+      outputPorts: { ports: ['success', 'error'] },
+      editorHints: {},
+      capabilities: ['android.device.control'],
+    });
+    expect(keyEvent?.configSchema.properties.keyCode).not.toHaveProperty('default');
+    for (const type of ['android.press_back', 'android.press_home']) {
+      expect(BASIC_NODE_DEFINITIONS.find((definition) => definition.type === type)).toMatchObject({
+        runtimeHandler: type,
+        minimumRuntimeVersion: '0.1.0',
+        configSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+      });
+    }
   });
 
   it('publishes binding kinds for Studio authoring', () => {
@@ -103,6 +142,7 @@ describe('NodeDefinitionContract', () => {
       'android.tap',
       'android.swipe',
       'android.input_text',
+      'android.key_event',
       'android.press_back',
       'android.press_home',
     ];

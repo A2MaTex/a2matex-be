@@ -1,4 +1,6 @@
 import {
+  ANDROID_KEY_EVENT_MIN_RUNTIME_VERSION,
+  AndroidKeyCode,
   DEFAULT_ANDROID_NODE_TIMEOUT_MS,
   MAX_ANDROID_COORDINATE,
   MAX_ANDROID_INPUT_TEXT_LENGTH,
@@ -245,6 +247,29 @@ export const ANDROID_NODE_DEFINITIONS: NodeDefinitionType[] = [
     outputSchema: EMPTY_OBJECT_SCHEMA,
     outputPorts: SUCCESS_AND_ERROR_PORTS,
     editorHints: { bindingKinds: ALL_BINDING_KINDS },
+    capabilities: DEVICE_CONTROL_CAPABILITY,
+  },
+  {
+    type: 'android.key_event',
+    name: 'Key Event',
+    description:
+      'Send one supported Android key event to the selected device. Enter may submit or insert a newline; Search depends on app support.',
+    category: NodeCategory.ANDROID,
+    runtimeHandler: 'android.key_event',
+    minimumRuntimeVersion: ANDROID_KEY_EVENT_MIN_RUNTIME_VERSION,
+    defaultTimeoutMs: DEFAULT_ANDROID_NODE_TIMEOUT_MS,
+    configSchema: {
+      type: 'object',
+      properties: {
+        keyCode: { type: 'string', enum: Object.values(AndroidKeyCode) },
+      },
+      required: ['keyCode'],
+      additionalProperties: false,
+    },
+    inputSchema: EMPTY_OBJECT_SCHEMA,
+    outputSchema: EMPTY_OBJECT_SCHEMA,
+    outputPorts: SUCCESS_AND_ERROR_PORTS,
+    editorHints: {},
     capabilities: DEVICE_CONTROL_CAPABILITY,
   },
   {

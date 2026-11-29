@@ -24,6 +24,16 @@ export const NodeOutputPort = {
   COMPLETED: 'completed',
 } as const;
 
+export const AndroidKeyCode = {
+  ENTER: 'KEYCODE_ENTER',
+  SEARCH: 'KEYCODE_SEARCH',
+  TAB: 'KEYCODE_TAB',
+  BACK: 'KEYCODE_BACK',
+  HOME: 'KEYCODE_HOME',
+} as const;
+
+export const ANDROID_KEY_EVENT_MIN_RUNTIME_VERSION = '0.1.1';
+
 export const SwitchOperator = {
   EQ: 'EQ',
   NE: 'NE',

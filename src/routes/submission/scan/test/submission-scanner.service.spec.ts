@@ -1,5 +1,7 @@
 import type { Prisma } from '../../../../generated/prisma/client.ts';
 import { NodeCategory } from '../../../node-catalog/node-catalog.constant.ts';
+import { BASIC_NODE_DEFINITIONS } from '../../../node-catalog/definitions/basic-node-definitions.ts';
+import { sha256Hex } from '../../../node-catalog/node-catalog.util.ts';
 import { SubmissionFindingCode } from '../../../../shared/constants/submission.constant.ts';
 import {
   finalizeWorkflowRevisionContentHash,
@@ -346,6 +348,51 @@ describe('SubmissionScannerService', () => {
 
     expect(outcome.result.summary.errors).toBe(0);
     expect(compiled.runtimeIr.nodes.find(({ id }) => id === 'launch')?.timeoutMs).toBe(12_345);
+  });
+
+  it('compiles a frozen Key Event with its exact enum selection and Runtime requirement', () => {
+    const definition = BASIC_NODE_DEFINITIONS.find(({ type }) => type === 'android.key_event')!;
+    const { capabilities, ...fields } = definition;
+    const graph = editorGraph();
+    graph.nodes[1].type = definition.type;
+    graph.nodes[1].config = { keyCode: 'KEYCODE_SEARCH' };
+    const frozen = prepareWorkflowRevisionSourceSnapshot({
+      draft: {
+        version: 1,
+        editorGraph: graph as Prisma.JsonObject,
+        inputSchema: inputSchema(),
+        validationSummary: {},
+        contentHash: 'a'.repeat(64),
+      },
+      definitions: [
+        DEFINITIONS[0],
+        DEFINITIONS[1],
+        nodeDefinition(definition.type, {
+          ...fields,
+          contentHash: sha256Hex(definition),
+          NodeDefinitionCapability: capabilities.map((code) => ({ Capability: { code } })),
+        }),
+      ],
+    });
+    // Model the independently serialized snapshot read back from the database.
+    const stored = structuredClone(frozen);
+    // A later draft edit must not change what this submission compiles.
+    graph.nodes[1].config = { keyCode: 'KEYCODE_HOME' };
+    const outcome = scanner.scan(target({ ...stored }));
+    expect(outcome.scanStatus).toBe('PASSED');
+    expect(outcome.result.summary.errors).toBe(0);
+    expect(compileValidatedWorkflow).toHaveBeenCalledTimes(1);
+    const compiled = compileValidatedWorkflow.mock.results[0]?.value as {
+      runtimeIr: {
+        minimumRuntimeVersion: string;
+        nodes: { id: string; config: unknown; inputs: unknown }[];
+      };
+    };
+    expect(compiled.runtimeIr.minimumRuntimeVersion).toBe('0.1.1');
+    expect(compiled.runtimeIr.nodes.find(({ id }) => id === 'launch')).toMatchObject({
+      config: { keyCode: 'KEYCODE_SEARCH' },
+      inputs: {},
+    });
   });
 
   // Source and compiled document each fit; the two together do not.
