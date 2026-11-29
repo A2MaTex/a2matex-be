@@ -1,8 +1,13 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
 import { createPublicKey, createHash, generateKeyPairSync, verify } from 'node:crypto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InvalidRuntimePublicKeyException } from '../execution-authorization.error.ts';
-import { ExecutionAuthorizationSigner } from '../execution-authorization.signer.ts';
+import {
+  ExecutionAuthorizationSigner,
+  type ExecutionSigningConfig,
+} from '../execution-authorization.signer.ts';
 import {
   ExecutionLeaseClaims,
   InitialAuthorizationRequest,
@@ -12,12 +17,14 @@ import { EntitlementService } from '../../entitlement/entitlement.service.ts';
 import { EntitlementRepo } from '../../entitlement/entitlement.repo.ts';
 import { ProductStatus } from '../../../shared/constants/product.constant.ts';
 
+const signingConfig: ExecutionSigningConfig = envConfig;
+
 vi.mock('../../../shared/config.ts', () => ({
   default: {
     API_PREFIX: 'api/v1',
     EXECUTION_AUTHORIZATION_ENABLED: true,
     EXECUTION_LEASE_SIGNING_KEY_ID: 'test-key',
-    EXECUTION_LEASE_SIGNING_KEYS: '',
+    EXECUTION_LEASE_SIGNING_KEY_FILES: '',
   },
 }));
 const ed = generateKeyPairSync('ed25519');
@@ -54,15 +61,23 @@ const claims = {
   expiresAt: 1800001800,
 };
 
+let keyDirectory: string;
+let privateFile: string;
 beforeEach(() => {
-  envConfig.EXECUTION_AUTHORIZATION_ENABLED = true;
-  envConfig.EXECUTION_LEASE_SIGNING_KEY_ID = 'test-key';
-  envConfig.EXECUTION_LEASE_SIGNING_KEYS = JSON.stringify({
-    'test-key': ed.privateKey.export({ format: 'pem', type: 'pkcs8' }),
+  keyDirectory = mkdtempSync(join(tmpdir(), 'execution-signer-'));
+  privateFile = join(keyDirectory, 'private.pem');
+  writeFileSync(privateFile, ed.privateKey.export({ format: 'pem', type: 'pkcs8' }), {
+    mode: 0o600,
+  });
+  signingConfig.EXECUTION_AUTHORIZATION_ENABLED = true;
+  signingConfig.EXECUTION_LEASE_SIGNING_KEY_ID = 'test-key';
+  signingConfig.EXECUTION_LEASE_SIGNING_KEY_FILES = JSON.stringify({
+    'test-key': privateFile,
   });
 });
+afterEach(() => rmSync(keyDirectory, { recursive: true, force: true }));
 function signer() {
-  const s = new ExecutionAuthorizationSigner(envConfig);
+  const s = new ExecutionAuthorizationSigner(signingConfig);
   s.onModuleInit();
   return s;
 }
@@ -110,32 +125,79 @@ describe('Execution authorization signing and binding', () => {
     }
   });
   it('disables the issuer without requiring keys and rejects malformed enabled configuration safely', () => {
-    envConfig.EXECUTION_AUTHORIZATION_ENABLED = false;
-    envConfig.EXECUTION_LEASE_SIGNING_KEYS = undefined;
+    signingConfig.EXECUTION_AUTHORIZATION_ENABLED = false;
+    signingConfig.EXECUTION_LEASE_SIGNING_KEY_FILES = undefined;
     const s = signer();
     expect(() => s.activeKeyId()).toThrow('Error.ExecutionAuthorizationUnavailable');
-    envConfig.EXECUTION_AUTHORIZATION_ENABLED = true;
+    signingConfig.EXECUTION_AUTHORIZATION_ENABLED = true;
     expect(() => signer()).toThrow('Execution lease signing configuration is invalid');
-    const pem = JSON.stringify(ed.privateKey.export({ format: 'pem', type: 'pkcs8' }));
-    envConfig.EXECUTION_LEASE_SIGNING_KEYS = `{"test-key":${pem},"test-key":${pem}}`;
+    const pem = JSON.stringify(privateFile);
+    signingConfig.EXECUTION_LEASE_SIGNING_KEY_FILES = `{"test-key":${pem},"test-key":${pem}}`;
     expect(() => signer()).toThrow('Execution lease signing configuration is invalid');
-    envConfig.EXECUTION_LEASE_SIGNING_KEYS = JSON.stringify({
-      'test-key': rsa.privateKey.export({ format: 'pem', type: 'pkcs8' }),
-    });
+    writeFileSync(privateFile, rsa.privateKey.export({ format: 'pem', type: 'pkcs8' }));
+    signingConfig.EXECUTION_LEASE_SIGNING_KEY_FILES = JSON.stringify({ 'test-key': privateFile });
     expect(() => signer()).toThrow('Execution lease signing configuration is invalid');
   });
   it('retains old signing keys for exact replay after rotation, without accepting unknown keys', () => {
     const original = signer().sign(claims, 'test-key');
     const newer = generateKeyPairSync('ed25519');
-    envConfig.EXECUTION_LEASE_SIGNING_KEYS = JSON.stringify({
-      'test-key': ed.privateKey.export({ format: 'pem', type: 'pkcs8' }),
-      'new-key': newer.privateKey.export({ format: 'pem', type: 'pkcs8' }),
+    const newFile = join(keyDirectory, 'new.pem');
+    writeFileSync(newFile, newer.privateKey.export({ format: 'pem', type: 'pkcs8' }), {
+      mode: 0o600,
     });
-    envConfig.EXECUTION_LEASE_SIGNING_KEY_ID = 'new-key';
+    signingConfig.EXECUTION_LEASE_SIGNING_KEY_FILES = JSON.stringify({
+      'test-key': privateFile,
+      'new-key': newFile,
+    });
+    signingConfig.EXECUTION_LEASE_SIGNING_KEY_ID = 'new-key';
     const s = signer();
     expect(s.activeKeyId()).toBe('new-key');
     expect(s.sign(claims, 'test-key')).toBe(original);
     expect(() => s.sign(claims, 'missing')).toThrow('Error.ExecutionAuthorizationUnavailable');
+  });
+  it('loads private PEM files once, preserves replay keys and rejects unsafe configuration without payload leaks', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'execution-signing-'));
+    try {
+      const file = join(directory, 'private.pem');
+      writeFileSync(file, ed.privateKey.export({ format: 'pem', type: 'pkcs8' }), { mode: 0o600 });
+      const config = {
+        EXECUTION_AUTHORIZATION_ENABLED: true,
+        EXECUTION_LEASE_SIGNING_KEY_ID: 'test-key',
+        EXECUTION_LEASE_SIGNING_KEY_FILES: JSON.stringify({
+          'test-key': relative(process.cwd(), file),
+          'old-key': file,
+        }),
+      };
+      const loaded = new ExecutionAuthorizationSigner(config);
+      loaded.onModuleInit();
+      const token = loaded.sign(claims, 'test-key');
+      expect(loaded.sign(claims, 'old-key')).toBeTruthy();
+      rmSync(file);
+      expect(loaded.sign(claims, 'test-key')).toBe(token);
+      const initialize = (changes = {}) =>
+        new ExecutionAuthorizationSigner({ ...config, ...changes }).onModuleInit();
+      expect(() => initialize()).toThrow('Execution lease signing configuration is invalid');
+      writeFileSync(file, 'PRIVATE invalid contents');
+      expect(() => initialize()).toThrow('Execution lease signing configuration is invalid');
+      writeFileSync(file, rsa.privateKey.export({ format: 'pem', type: 'pkcs8' }));
+      expect(() => initialize()).toThrow('Execution lease signing configuration is invalid');
+      expect(() => initialize({ EXECUTION_LEASE_SIGNING_KEY_FILES: undefined })).toThrow(
+        'Execution lease signing configuration is invalid',
+      );
+      for (const value of [
+        '[]',
+        '{"test-key":12}',
+        '{"test-key":""}',
+        '{"test-key":"a","test-key":"b"}',
+      ]) {
+        expect(() => initialize({ EXECUTION_LEASE_SIGNING_KEY_FILES: value })).toThrow(
+          'Execution lease signing configuration is invalid',
+        );
+      }
+      expect(() => initialize({ EXECUTION_AUTHORIZATION_ENABLED: false })).not.toThrow();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
   it('rejects non-START/unknown request fields, old customerId claims and invalid time/sequence bounds', () => {
     expect(InitialAuthorizationRequest.safeParse({ ...request, userId: id }).success).toBe(false);

@@ -113,7 +113,7 @@ const configSchema = z
     MASTER_KEY: z.string().optional().transform(emptyToUndefined),
     EXECUTION_AUTHORIZATION_ENABLED: booleanString,
     EXECUTION_LEASE_SIGNING_KEY_ID: z.string().optional().transform(emptyToUndefined),
-    EXECUTION_LEASE_SIGNING_KEYS: z.string().optional().transform(emptyToUndefined),
+    EXECUTION_LEASE_SIGNING_KEY_FILES: z.string().optional().transform(emptyToUndefined),
     EXECUTION_LEASE_DURATION_SECONDS: z.coerce
       .number()
       .int()
@@ -148,16 +148,19 @@ const configSchema = z
   })
   .superRefine((cfg, ctx) => {
     if (cfg.EXECUTION_AUTHORIZATION_ENABLED) {
-      for (const key of [
-        'EXECUTION_LEASE_SIGNING_KEY_ID',
-        'EXECUTION_LEASE_SIGNING_KEYS',
-      ] as const) {
-        if (!cfg[key])
-          ctx.addIssue({
-            code: 'custom',
-            path: [key],
-            message: 'Required when execution authorization is enabled',
-          });
+      if (!cfg.EXECUTION_LEASE_SIGNING_KEY_ID) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['EXECUTION_LEASE_SIGNING_KEY_ID'],
+          message: 'Required when execution authorization is enabled',
+        });
+      }
+      if (!cfg.EXECUTION_LEASE_SIGNING_KEY_FILES) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['EXECUTION_LEASE_SIGNING_KEY_FILES'],
+          message: 'Signing key files are required when execution authorization is enabled',
+        });
       }
       if (cfg.EXECUTION_LEASE_RENEWAL_LEAD_SECONDS >= cfg.EXECUTION_LEASE_DURATION_SECONDS) {
         ctx.addIssue({

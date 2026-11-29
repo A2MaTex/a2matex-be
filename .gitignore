@@ -73,3 +73,5 @@ zref
 # Script chạy tay một lần trên production, cố ý KHÔNG vào repo: nó hardcode UUID của
 # người dùng thật. Xem docs/deployment-runbook.md mục B9.1.
 *.local.sql
+
+configs/keys

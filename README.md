@@ -11,6 +11,13 @@ Backend API cho A2MaTeX: NestJS 11, Prisma 7 (PostgreSQL), Redis, Zod.
 
 Deploy là tự động: merge vào `staging` sẽ build image, đẩy lên GHCR và cập nhật VPS qua workflow `.github/workflows/deploy.yml`.
 
+## Khóa ký quyền thực thi Product
+
+Xem [hướng dẫn thiết lập execution authorization](docs/execution-authorization-setup.md)
+để tạo hoặc dùng lại cặp khóa Ed25519, cấu hình private key cho Backend và đưa public
+key tương ứng để bàn giao cho bên triển khai Runtime. Hướng dẫn gồm cấu hình
+local/VPS, đường dẫn file PEM và kiểm tra key ID. Tính năng mặc định tắt trong các file env mẫu.
+
 ## Tài liệu API
 
 | Tài liệu                                                         | Dùng khi                                                                  |

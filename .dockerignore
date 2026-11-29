@@ -23,3 +23,5 @@ docs
 test
 **/*.spec.ts
 README.md
+configs/keys
+**/*.pem

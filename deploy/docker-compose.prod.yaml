@@ -12,6 +12,11 @@
 name: a2matex
 
 x-app-image: &app-image ${IMAGE_REPO:-ghcr.io/a2matex/a2matex-be}:${IMAGE_TAG:-latest}
+x-signing-key-volume: &signing-key-volume
+  type: bind
+  source: ../configs/keys
+  target: /app/configs/keys
+  read_only: true
 
 services:
   redis:
@@ -142,6 +147,8 @@ services:
       - edge
 
   app:
+    volumes:
+      - *signing-key-volume
     image: *app-image
     container_name: a2matex-app
     restart: unless-stopped
@@ -165,6 +172,8 @@ services:
   # entry point. Internal only: no published port and no Caddy route; the deploy
   # script waits for its health check just like the API's.
   cron:
+    volumes:
+      - *signing-key-volume
     image: *app-image
     container_name: a2matex-cron
     restart: unless-stopped
@@ -202,6 +211,8 @@ services:
   # Queue handlers run outside the API process. The port is internal and exists
   # only for the deployment health check; Caddy never routes traffic to it.
   consumer:
+    volumes:
+      - *signing-key-volume
     image: *app-image
     container_name: a2matex-consumer
     restart: unless-stopped

@@ -9,8 +9,9 @@ import {
   verify,
   generateKeyPairSync,
 } from 'node:crypto';
-import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import { KeyService } from '../../../shared/services/key.service.ts';
 import { ExecutionAuthorizationSigner } from '../execution-authorization.signer.ts';
@@ -69,14 +70,22 @@ it.skipIf(!process.env.EXECUTION_AUTHORIZATION_FIXTURE_OUTPUT)(
     if (!source) throw new Error('Provide the accepted public v1 fixture source');
     const old = JSON.parse(readFileSync(source, 'utf8'));
     const kid = 'execution-envelope-fixture-v3';
+    const signingDirectory = mkdtempSync(path.join(tmpdir(), 'execution-envelope-'));
+    const signingFile = path.join(signingDirectory, 'private.pem');
     const signer = new ExecutionAuthorizationSigner({
       EXECUTION_AUTHORIZATION_ENABLED: true,
       EXECUTION_LEASE_SIGNING_KEY_ID: kid,
-      EXECUTION_LEASE_SIGNING_KEYS: JSON.stringify({
-        [kid]: old.testKeys.backendSigningPrivateKeyPkcs8Pem,
-      }),
+      EXECUTION_LEASE_SIGNING_KEY_FILES: JSON.stringify({ [kid]: signingFile }),
     });
-    signer.onModuleInit();
+    try {
+      writeFileSync(signingFile, old.testKeys.backendSigningPrivateKeyPkcs8Pem, {
+        flag: 'wx',
+        mode: 0o600,
+      });
+      signer.onModuleInit();
+    } finally {
+      rmSync(signingDirectory, { recursive: true, force: true });
+    }
     const keys = new KeyService();
     keys.onModuleInit();
     const request = InitialAuthorizationRequest.parse({

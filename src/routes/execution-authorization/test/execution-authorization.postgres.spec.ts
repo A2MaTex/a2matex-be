@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   createHash,
   generateKeyPairSync,
@@ -16,8 +18,13 @@ import { TransactionService } from '../../../shared/services/transaction.service
 import { TransactionContext } from '../../../shared/infrastructure/database/transaction/transaction-context.ts';
 import { ExecutionAuthorizationService } from '../execution-authorization.service.ts';
 import { ExecutionAuthorizationRepo } from '../execution-authorization.repo.ts';
-import { ExecutionAuthorizationSigner } from '../execution-authorization.signer.ts';
+import {
+  ExecutionAuthorizationSigner,
+  type ExecutionSigningConfig,
+} from '../execution-authorization.signer.ts';
 import { InitialAuthorizationRequestType } from '../execution-authorization.model.ts';
+
+const signingConfig: ExecutionSigningConfig = envConfig;
 
 vi.mock('../../../shared/config.ts', () => ({
   default: {
@@ -27,7 +34,7 @@ vi.mock('../../../shared/config.ts', () => ({
     MASTER_KEY: Buffer.alloc(32, 71).toString('base64'),
     EXECUTION_AUTHORIZATION_ENABLED: true,
     EXECUTION_LEASE_SIGNING_KEY_ID: 'postgres-test',
-    EXECUTION_LEASE_SIGNING_KEYS: '',
+    EXECUTION_LEASE_SIGNING_KEY_FILES: '',
     EXECUTION_LEASE_DURATION_SECONDS: 1800,
     EXECUTION_LEASE_RENEWAL_LEAD_SECONDS: 600,
   },
@@ -112,11 +119,21 @@ suite('Initial issuer with real PostgreSQL transaction/uniqueness guards', () =>
       VALUES (${ids.release}::uuid, ${ids.product}::uuid, 'PUBLISHED', now(), ${randomUUID()}::uuid,
       ${'a'.repeat(64)}, ${releaseKeys.wrappedKey}, ${releaseKeys.keyNonce}, 'AES-256-GCM')`;
     repo = new ExecutionAuthorizationRepo(prisma);
-    envConfig.EXECUTION_LEASE_SIGNING_KEYS = JSON.stringify({
-      'postgres-test': ed.privateKey.export({ format: 'pem', type: 'pkcs8' }),
+    const signingDirectory = mkdtempSync(join(tmpdir(), 'execution-postgres-'));
+    const signingFile = join(signingDirectory, 'private.pem');
+    signingConfig.EXECUTION_LEASE_SIGNING_KEY_FILES = JSON.stringify({
+      'postgres-test': signingFile,
     });
-    signer = new ExecutionAuthorizationSigner(envConfig);
-    signer.onModuleInit();
+    signer = new ExecutionAuthorizationSigner(signingConfig);
+    try {
+      writeFileSync(signingFile, ed.privateKey.export({ format: 'pem', type: 'pkcs8' }), {
+        flag: 'wx',
+        mode: 0o600,
+      });
+      signer.onModuleInit();
+    } finally {
+      rmSync(signingDirectory, { recursive: true, force: true });
+    }
     const tx = new TransactionService(prisma, context);
     transactionService = tx;
     service = new ExecutionAuthorizationService(
