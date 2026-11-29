@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { Prisma } from '../../../../generated/prisma/client.ts';
 import { NodeCategory } from '../../../node-catalog/node-catalog.constant.ts';
 import { BASIC_NODE_DEFINITIONS } from '../../../node-catalog/definitions/basic-node-definitions.ts';
@@ -348,6 +349,51 @@ describe('SubmissionScannerService', () => {
 
     expect(outcome.result.summary.errors).toBe(0);
     expect(compiled.runtimeIr.nodes.find(({ id }) => id === 'launch')?.timeoutMs).toBe(12_345);
+  });
+
+  it('compiles a controlled loop from frozen source with the core Runtime floor', () => {
+    const fixture = JSON.parse(
+      readFileSync(
+        new URL('../../../workflow-validation/test/fixtures/loop-parity.json', import.meta.url),
+        'utf8',
+      ),
+    ) as { editorGraph: Prisma.JsonObject; inputSchema: Prisma.JsonObject };
+    const frozen = prepareWorkflowRevisionSourceSnapshot({
+      draft: {
+        version: 1,
+        editorGraph: fixture.editorGraph,
+        inputSchema: fixture.inputSchema,
+        validationSummary: {},
+        contentHash: 'a'.repeat(64),
+      },
+      definitions: BASIC_NODE_DEFINITIONS.filter(({ type }) =>
+        ['flow.start', 'flow.switch', 'flow.delay', 'flow.end'].includes(type),
+      ).map(({ capabilities, ...definition }) =>
+        nodeDefinition(definition.type, {
+          ...definition,
+          ...(definition.type === 'flow.delay' ? { defaultTimeoutMs: 12_345 } : {}),
+          contentHash: sha256Hex(definition),
+          NodeDefinitionCapability: capabilities.map((code) => ({ Capability: { code } })),
+        }),
+      ),
+    });
+    const stored = structuredClone(frozen);
+    fixture.editorGraph.edges = []; // A later draft must not alter frozen compilation.
+    const outcome = scanner.scan(target({ ...stored }));
+    const compiled = compileValidatedWorkflow.mock.results[0]?.value as {
+      success: boolean;
+      runtimeIr: {
+        minimumRuntimeVersion: string;
+        edges: unknown[];
+        nodes: { id: string; timeoutMs: number }[];
+      };
+    };
+    expect(outcome.result.summary.errors).toBe(0);
+    expect(outcome.compilation).not.toBeNull();
+    expect(compiled.success).toBe(true);
+    expect(compiled.runtimeIr.minimumRuntimeVersion).toBe('0.2.0');
+    expect(compiled.runtimeIr.edges).toHaveLength(4);
+    expect(compiled.runtimeIr.nodes.find(({ id }) => id === 'body')?.timeoutMs).toBe(12_345);
   });
 
   it('compiles a frozen Key Event with its exact enum selection and Runtime requirement', () => {

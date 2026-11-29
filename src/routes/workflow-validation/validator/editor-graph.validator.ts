@@ -21,6 +21,62 @@ import { NodeErrorPolicy, NodeOutputPort } from '../../node-catalog/node-catalog
 
 type IndexedEdge = EditorGraphType['edges'][number] & { index: number };
 
+// Walk authored roots/edges in the same order as recursive three-color DFS.
+// Filtering out Switch nodes rejects action-only subcycles even inside a larger
+// strongly connected region containing a Switch. Self-edges are reported by the
+// topology pass separately and are excluded only from that filtered traversal.
+function graphBackEdges(
+  nodes: Map<string, EditorGraphType['nodes'][number]>,
+  adjacency: Map<string, IndexedEdge[]>,
+  excludeSwitches: boolean,
+): IndexedEdge[] {
+  const backEdges: IndexedEdge[] = [];
+  const states = new Map<string, 'VISITING' | 'VISITED'>();
+  for (const [root, node] of nodes) {
+    if (states.has(root) || (excludeSwitches && node.type === SWITCH_TYPE)) continue;
+    const stack = [{ nodeId: root, nextEdge: 0 }];
+    states.set(root, 'VISITING');
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      const outgoing = adjacency.get(frame.nodeId) ?? [];
+      if (frame.nextEdge === outgoing.length) {
+        states.set(frame.nodeId, 'VISITED');
+        stack.pop();
+        continue;
+      }
+      const edge = outgoing[frame.nextEdge++];
+      if (
+        excludeSwitches &&
+        (edge.sourceNodeId === edge.targetNodeId ||
+          nodes.get(edge.targetNodeId)?.type === SWITCH_TYPE)
+      ) {
+        continue;
+      }
+      const targetState = states.get(edge.targetNodeId);
+      if (targetState === 'VISITING') {
+        backEdges.push(edge);
+      } else if (!targetState) {
+        states.set(edge.targetNodeId, 'VISITING');
+        stack.push({ nodeId: edge.targetNodeId, nextEdge: 0 });
+      }
+    }
+  }
+  return backEdges;
+}
+
+/** The compiler calls this once after validation, using the unfiltered graph. */
+export function editorGraphHasCycle(graph: EditorGraphType): boolean {
+  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+  const adjacency = new Map<string, IndexedEdge[]>();
+  graph.edges.forEach((edge, index) => {
+    if (!nodes.has(edge.sourceNodeId) || !nodes.has(edge.targetNodeId)) return;
+    const outgoing = adjacency.get(edge.sourceNodeId) ?? [];
+    outgoing.push({ ...edge, index });
+    adjacency.set(edge.sourceNodeId, outgoing);
+  });
+  return graphBackEdges(nodes, adjacency, false).length > 0;
+}
+
 function diagnostic(
   code: WorkflowValidationDiagnosticCodeType,
   path: Array<string | number>,
@@ -228,8 +284,25 @@ export function validateEditorGraphTopology(
         ),
       );
     }
+    if (targetNode?.type === 'flow.start') {
+      errors.push(
+        diagnostic(
+          WorkflowValidationDiagnosticCode.START_NODE_HAS_INCOMING_EDGE,
+          ['edges', index, 'targetNodeId'],
+          { edgeId: edge.id, nodeId: targetNode.id },
+        ),
+      );
+    }
     if (sourceNode && targetNode) {
       adjacency.get(sourceNode.id)?.push({ ...edge, index });
+      if (sourceNode.id === targetNode.id) {
+        errors.push(
+          diagnostic(WorkflowValidationDiagnosticCode.GRAPH_CYCLE_DETECTED, ['edges', index], {
+            edgeId: edge.id,
+            nodeId: targetNode.id,
+          }),
+        );
+      }
     }
   });
 
@@ -264,32 +337,16 @@ export function validateEditorGraphTopology(
     errors.push(diagnostic(WorkflowValidationDiagnosticCode.END_NODE_UNREACHABLE, ['nodes']));
   }
 
-  // Pass 7 - three-color DFS reports each back-edge into the current recursion path. Any directed
-  // cycle is uncontrolled in this MVP; explicit loop nodes/semantics will be handled in a later phase.
-  const visitState = new Map<string, 'VISITING' | 'VISITED'>();
-  const visit = (nodeId: string) => {
-    visitState.set(nodeId, 'VISITING');
-    adjacency.get(nodeId)?.forEach((edge) => {
-      const targetState = visitState.get(edge.targetNodeId);
-      if (targetState === 'VISITING') {
-        errors.push(
-          diagnostic(WorkflowValidationDiagnosticCode.GRAPH_CYCLE_DETECTED, ['edges', edge.index], {
-            edgeId: edge.id,
-            nodeId: edge.targetNodeId,
-          }),
-        );
-      } else if (!targetState) {
-        visit(edge.targetNodeId);
-      }
-    });
-    visitState.set(nodeId, 'VISITED');
-  };
-
-  nodeById.forEach((_node, nodeId) => {
-    if (!visitState.has(nodeId)) {
-      visit(nodeId);
-    }
-  });
+  // Pass 7 - every cycle must cross a Switch. Reachability above still uses the
+  // original graph; only uncontrolled-cycle analysis removes Switch nodes.
+  for (const edge of graphBackEdges(nodeById, adjacency, true)) {
+    errors.push(
+      diagnostic(WorkflowValidationDiagnosticCode.GRAPH_CYCLE_DETECTED, ['edges', edge.index], {
+        edgeId: edge.id,
+        nodeId: edge.targetNodeId,
+      }),
+    );
+  }
 
   return errors;
 }

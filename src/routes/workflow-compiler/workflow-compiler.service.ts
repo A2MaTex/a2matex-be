@@ -20,12 +20,14 @@ import {
 import {
   buildEditorGraphContractErrors,
   buildValidationOutput,
+  editorGraphHasCycle,
   hasGraphLimitError,
   validateEditorGraphCatalog,
   validateEditorGraphTopology,
 } from '../workflow-validation/validator/editor-graph.validator.ts';
 import {
   RUNTIME_IR_FORMAT_VERSION,
+  RUNTIME_IR_CONTROLLED_LOOP_MINIMUM_VERSION,
   RUNTIME_IR_MAX_CONTENT_BYTES,
 } from './workflow-compiler.constant.ts';
 import {
@@ -253,11 +255,15 @@ export class WorkflowCompilerService {
     const versions = new Map(
       definitions.map(({ type, minimumRuntimeVersion }) => [type, minimumRuntimeVersion]),
     );
-    return graph.nodes.reduce((highest, { type }) => {
-      const candidate = versions.get(type);
-      if (!candidate) throw new Error('Validated workflow references an unavailable node version');
-      return this.compareVersions(candidate, highest) > 0 ? candidate : highest;
-    }, '0.0.0');
+    return graph.nodes.reduce(
+      (highest, { type }) => {
+        const candidate = versions.get(type);
+        if (!candidate)
+          throw new Error('Validated workflow references an unavailable node version');
+        return this.compareVersions(candidate, highest) > 0 ? candidate : highest;
+      },
+      editorGraphHasCycle(graph) ? RUNTIME_IR_CONTROLLED_LOOP_MINIMUM_VERSION : '0.0.0',
+    );
   }
 
   private compareVersions(left: string, right: string): number {

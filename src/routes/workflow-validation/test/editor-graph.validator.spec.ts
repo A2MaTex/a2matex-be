@@ -17,12 +17,99 @@ import {
   validateEditorGraphCatalog,
   validateEditorGraphTopology,
 } from '../validator/editor-graph.validator.ts';
-import { EditorGraph, type EditorGraphType } from '../workflow-validation.model.ts';
+import {
+  EditorGraph,
+  type EditorGraphType,
+  type WorkflowValidationOutputType,
+} from '../workflow-validation.model.ts';
 import type { WorkflowNodeDefinitionType } from '../workflow-validation.model.ts';
 
 vi.mock('../../workflow-compiler/workflow-compiler.repo.ts', () => ({
   WorkflowCompilerRepo: class WorkflowCompilerRepo {},
 }));
+
+const loopParity = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'loop-parity.json'), 'utf8'),
+) as {
+  editorGraph: EditorGraphType;
+  inputSchema: unknown;
+  cases: Array<{
+    name: string;
+    omitNodes?: string[];
+    nodeOverrides?: Record<string, Partial<EditorGraphType['nodes'][number]>>;
+    extraNodes?: EditorGraphType['nodes'];
+    edges?: EditorGraphType['edges'];
+    validation: WorkflowValidationOutputType;
+    minimumRuntimeVersion?: string;
+  }>;
+};
+
+describe('controlled-loop acceptance', () => {
+  const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);
+
+  it.each(loopParity.cases)('$name', (fixture) => {
+    const graph = EditorGraph.parse({
+      ...loopParity.editorGraph,
+      nodes: loopParity.editorGraph.nodes
+        .filter(({ id }) => !fixture.omitNodes?.includes(id))
+        .map((node) => ({ ...node, ...fixture.nodeOverrides?.[node.id] }))
+        .concat(fixture.extraNodes ?? []),
+      edges: fixture.edges ?? loopParity.editorGraph.edges,
+    });
+    const result = compiler.compileWorkflow(graph, loopParity.inputSchema, BASIC_NODE_DEFINITIONS);
+    expect(result.validation).toEqual(fixture.validation);
+    expect(result.success).toBe(fixture.validation.status === 'VALID');
+    if (result.success) {
+      expect(result.runtimeIr.minimumRuntimeVersion).toBe(fixture.minimumRuntimeVersion);
+      expect(result.runtimeIr.formatVersion).toBe(1);
+      expect(result.runtimeIr.edges).toEqual(graph.edges);
+      expect(result.runtimeIr.nodes.map(({ id }) => id)).toEqual(graph.nodes.map(({ id }) => id));
+      expect(result.runtimeIr.nodes.every((node) => !Object.hasOwn(node, 'editor'))).toBe(true);
+    } else {
+      expect(result).not.toHaveProperty('runtimeIr');
+    }
+  });
+
+  it('preserves higher trusted definition minimums with numeric version ordering', () => {
+    for (const version of ['0.3.0', '0.10.0']) {
+      const definitions = BASIC_NODE_DEFINITIONS.map((definition) =>
+        definition.type === 'flow.delay'
+          ? { ...definition, minimumRuntimeVersion: version }
+          : definition,
+      );
+      const result = compiler.compileWorkflow(
+        loopParity.editorGraph,
+        loopParity.inputSchema,
+        definitions,
+      );
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.runtimeIr.minimumRuntimeVersion).toBe(version);
+    }
+  });
+
+  it('applies the same loop floor through live draft compilation', async () => {
+    const repository = {
+      getProjectDraft: vi.fn().mockResolvedValue({
+        editorGraph: loopParity.editorGraph,
+        inputSchema: loopParity.inputSchema,
+        version: 7,
+      }),
+      getActiveNodeDefinitions: vi.fn().mockResolvedValue(
+        BASIC_NODE_DEFINITIONS.map(({ capabilities, ...definition }) => ({
+          ...definition,
+          NodeDefinitionCapability: capabilities.map((code) => ({ Capability: { code } })),
+        })),
+      ),
+    };
+    const result = await new WorkflowCompilerService(
+      repository as unknown as WorkflowCompilerRepo,
+    ).compileProjectDraft('project');
+    expect(result.success).toBe(true);
+    expect(result.sourceDraftVersion).toBe(7);
+    if (result.success) expect(result.runtimeIr.minimumRuntimeVersion).toBe('0.2.0');
+    expect(repository.getActiveNodeDefinitions).toHaveBeenCalledTimes(1);
+  });
+});
 
 const targetingCases = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'targeting-parity.json'), 'utf8'),
