@@ -1,7 +1,8 @@
 /** Offline fixtures/request preparation and internal START issuance. No workflow execution. */
 import 'reflect-metadata';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import canonicalize from 'canonicalize';
 import { HttpException } from '@nestjs/common';
@@ -34,17 +35,25 @@ function save(file: string, value: unknown) {
 }
 
 function fixtures(directory: string) {
-  // Fresh, test-only signing key in this process. No private key is exported to disk.
+  // A disposable private PEM exercises the same file-only loader as deployed signing.
   const key = generateKeyPairSync('ed25519');
   const kid = 'execution-lease-fixture-v2';
+  const signingDirectory = mkdtempSync(join(tmpdir(), 'execution-fixture-'));
+  const signingFile = join(signingDirectory, 'private.pem');
   const signer = new ExecutionAuthorizationSigner({
     EXECUTION_AUTHORIZATION_ENABLED: true,
     EXECUTION_LEASE_SIGNING_KEY_ID: kid,
-    EXECUTION_LEASE_SIGNING_KEYS: JSON.stringify({
-      [kid]: key.privateKey.export({ format: 'pem', type: 'pkcs8' }),
-    }),
+    EXECUTION_LEASE_SIGNING_KEY_FILES: JSON.stringify({ [kid]: signingFile }),
   });
-  signer.onModuleInit();
+  try {
+    writeFileSync(signingFile, key.privateKey.export({ format: 'pem', type: 'pkcs8' }), {
+      flag: 'wx',
+      mode: 0o600,
+    });
+    signer.onModuleInit();
+  } finally {
+    rmSync(signingDirectory, { recursive: true, force: true });
+  }
   const session = runtimeKey();
   const fixedClock = '2026-11-26T12:00:00.000Z';
   const issuedAt = new Date(fixedClock);

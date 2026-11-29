@@ -9,6 +9,8 @@ import {
   type KeyObject,
 } from 'node:crypto';
 import canonicalize from 'canonicalize';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   EXECUTION_AUTHORIZATION_RSA_BITS,
   EXECUTION_AUTHORIZATION_RSA_EXPONENT,
@@ -41,7 +43,7 @@ export const signingKeyIdPattern = new RegExp(
 export type ExecutionSigningConfig = {
   EXECUTION_AUTHORIZATION_ENABLED: boolean;
   EXECUTION_LEASE_SIGNING_KEY_ID?: string;
-  EXECUTION_LEASE_SIGNING_KEYS?: string;
+  EXECUTION_LEASE_SIGNING_KEY_FILES?: string;
 };
 
 @Injectable()
@@ -52,7 +54,7 @@ export class ExecutionAuthorizationSigner implements OnModuleInit {
   onModuleInit(): void {
     if (!this.config.EXECUTION_AUTHORIZATION_ENABLED) return;
     try {
-      const source = this.config.EXECUTION_LEASE_SIGNING_KEYS!;
+      const source = this.config.EXECUTION_LEASE_SIGNING_KEY_FILES!;
       const values: unknown = JSON.parse(source);
       if (!values || Array.isArray(values) || typeof values !== 'object') throw new Error();
       // JSON.parse alone silently accepts duplicate IDs. Scan JSON string tokens, not PEM contents.
@@ -63,12 +65,10 @@ export class ExecutionAuthorizationSigner implements OnModuleInit {
         if (!signingKeyIdPattern.test(id) || ids.has(id)) throw new Error();
         ids.add(id);
       }
-      for (const [id, pem] of Object.entries(values)) {
-        if (
-          !signingKeyIdPattern.test(id) ||
-          typeof pem !== 'string' ||
-          !pem.startsWith('-----BEGIN PRIVATE KEY-----')
-        )
+      for (const [id, value] of Object.entries(values)) {
+        if (typeof value !== 'string' || !value.trim()) throw new Error();
+        const pem = readFileSync(resolve(value), 'utf8');
+        if (!signingKeyIdPattern.test(id) || !pem.startsWith('-----BEGIN PRIVATE KEY-----'))
           throw new Error();
         const key = createPrivateKey({ key: pem, format: 'pem', type: 'pkcs8' });
         if (key.asymmetricKeyType !== 'ed25519') throw new Error();
