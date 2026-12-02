@@ -5,6 +5,7 @@ import { BASIC_NODE_DEFINITIONS } from '../../node-catalog/definitions/basic-nod
 import { AndroidKeyCode } from '../../node-catalog/node-catalog.constant.ts';
 import type { WorkflowCompilerRepo } from '../../workflow-compiler/workflow-compiler.repo.ts';
 import { WorkflowCompilerService } from '../../workflow-compiler/workflow-compiler.service.ts';
+import type { RuntimeIrType } from '../../workflow-compiler/workflow-compiler.model.ts';
 import {
   EDITOR_GRAPH_MAX_DIAGNOSTICS,
   EDITOR_GRAPH_MAX_EDGES,
@@ -43,6 +44,95 @@ const loopParity = JSON.parse(
     minimumRuntimeVersion?: string;
   }>;
 };
+
+const postDelayParity = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'post-delay-parity.json'), 'utf8'),
+) as {
+  graphs: Record<string, EditorGraphType>;
+  inputSchema: unknown;
+  runtimeIr: Record<string, RuntimeIrType>;
+  cases: Array<{
+    name: string;
+    graph: string;
+    nodeId: string;
+    postDelayMs?: unknown;
+    definitionMinimumVersion?: string;
+    expectedMinimumRuntimeVersion?: string;
+    expectedPostDelayMs?: number | null;
+    expectedDiagnostics?: Array<{ code: string; path: Array<string | number> }>;
+  }>;
+};
+
+describe('post-delay compiler acceptance', () => {
+  const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);
+
+  it.each(postDelayParity.cases)('$name', (fixture) => {
+    const graph = structuredClone(postDelayParity.graphs[fixture.graph]);
+    const before = structuredClone(graph);
+    const node = graph.nodes.find(({ id }) => id === fixture.nodeId)!;
+    if (Object.hasOwn(fixture, 'postDelayMs')) {
+      Object.assign(node, { postDelayMs: fixture.postDelayMs });
+    }
+    const source = structuredClone(graph);
+    const definitions = BASIC_NODE_DEFINITIONS.map((definition) =>
+      definition.type === 'flow.delay' && fixture.definitionMinimumVersion
+        ? { ...definition, minimumRuntimeVersion: fixture.definitionMinimumVersion }
+        : definition,
+    );
+    const result = compiler.compileWorkflow(graph, postDelayParity.inputSchema, definitions);
+    expect(graph).toEqual(source);
+    if (fixture.expectedDiagnostics) {
+      expect(result.success).toBe(false);
+      expect(result.validation.errors.map(({ code, path }) => ({ code, path }))).toEqual(
+        fixture.expectedDiagnostics,
+      );
+      expect(result).not.toHaveProperty('runtimeIr');
+      return;
+    }
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    const expected = structuredClone(postDelayParity.runtimeIr[fixture.graph]);
+    expected.minimumRuntimeVersion = fixture.expectedMinimumRuntimeVersion!;
+    if (fixture.expectedPostDelayMs != null) {
+      expected.nodes.find(({ id }) => id === fixture.nodeId)!.postDelayMs =
+        fixture.expectedPostDelayMs;
+    }
+    expect(result.runtimeIr).toEqual(expected);
+    if (fixture.postDelayMs === 0) {
+      const absent = compiler.compileWorkflow(before, postDelayParity.inputSchema, definitions);
+      expect(absent.success && absent.runtimeIr).toEqual(result.runtimeIr);
+    }
+  });
+
+  it('preserves positive policy through the existing draft API service without per-node reads', async () => {
+    const graph = structuredClone(postDelayParity.graphs.acyclic);
+    graph.nodes[1].postDelayMs = 1000;
+    const repository = {
+      getProjectDraft: vi.fn().mockResolvedValue({
+        editorGraph: graph,
+        inputSchema: postDelayParity.inputSchema,
+        version: 9,
+      }),
+      getActiveNodeDefinitions: vi.fn().mockResolvedValue(
+        BASIC_NODE_DEFINITIONS.map(({ capabilities, ...definition }) => ({
+          ...definition,
+          NodeDefinitionCapability: capabilities.map((code) => ({ Capability: { code } })),
+        })),
+      ),
+    };
+    const result = await new WorkflowCompilerService(
+      repository as unknown as WorkflowCompilerRepo,
+    ).compileProjectDraft('project');
+    expect(result.success).toBe(true);
+    expect(result.sourceDraftVersion).toBe(9);
+    if (result.success) {
+      expect(result.runtimeIr.minimumRuntimeVersion).toBe('0.3.0');
+      expect(result.runtimeIr.nodes[1].postDelayMs).toBe(1000);
+    }
+    expect(repository.getProjectDraft).toHaveBeenCalledTimes(1);
+    expect(repository.getActiveNodeDefinitions).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('controlled-loop acceptance', () => {
   const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);

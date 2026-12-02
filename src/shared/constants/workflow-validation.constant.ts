@@ -12,6 +12,7 @@ export const WORKFLOW_NODE_DEFAULT_MAX_ATTEMPTS = 1;
 export const WORKFLOW_NODE_MAX_ATTEMPTS = 3;
 export const WORKFLOW_NODE_DEFAULT_RETRY_DELAY_MS = 0;
 export const WORKFLOW_NODE_MAX_RETRY_DELAY_MS = 60_000;
+export const WORKFLOW_NODE_MAX_POST_DELAY_MS = 300_000;
 
 export const WorkflowValidationStatus = {
   INVALID: 'INVALID',

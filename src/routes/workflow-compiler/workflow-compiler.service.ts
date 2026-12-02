@@ -28,6 +28,7 @@ import {
 import {
   RUNTIME_IR_FORMAT_VERSION,
   RUNTIME_IR_CONTROLLED_LOOP_MINIMUM_VERSION,
+  RUNTIME_IR_POST_DELAY_MINIMUM_VERSION,
   RUNTIME_IR_MAX_CONTENT_BYTES,
 } from './workflow-compiler.constant.ts';
 import {
@@ -214,6 +215,7 @@ export class WorkflowCompilerService {
           ]),
         ),
         timeoutMs: node.timeoutMs ?? definition.defaultTimeoutMs,
+        ...((node.postDelayMs ?? 0) > 0 ? { postDelayMs: node.postDelayMs } : {}),
         retryPolicy: {
           maxAttempts: node.retryPolicy?.maxAttempts ?? WORKFLOW_NODE_DEFAULT_MAX_ATTEMPTS,
           delayMs: node.retryPolicy?.delayMs ?? WORKFLOW_NODE_DEFAULT_RETRY_DELAY_MS,
@@ -256,11 +258,16 @@ export class WorkflowCompilerService {
       definitions.map(({ type, minimumRuntimeVersion }) => [type, minimumRuntimeVersion]),
     );
     return graph.nodes.reduce(
-      (highest, { type }) => {
+      (highest, { type, postDelayMs }) => {
         const candidate = versions.get(type);
         if (!candidate)
           throw new Error('Validated workflow references an unavailable node version');
-        return this.compareVersions(candidate, highest) > 0 ? candidate : highest;
+        const required =
+          (postDelayMs ?? 0) > 0 &&
+          this.compareVersions(candidate, RUNTIME_IR_POST_DELAY_MINIMUM_VERSION) < 0
+            ? RUNTIME_IR_POST_DELAY_MINIMUM_VERSION
+            : candidate;
+        return this.compareVersions(required, highest) > 0 ? required : highest;
       },
       editorGraphHasCycle(graph) ? RUNTIME_IR_CONTROLLED_LOOP_MINIMUM_VERSION : '0.0.0',
     );

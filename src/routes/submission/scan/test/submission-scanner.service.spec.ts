@@ -155,11 +155,13 @@ describe('SubmissionScannerService', () => {
   const compiler = new WorkflowCompilerService({} as never);
   const validateWorkflow = vi.spyOn(compiler, 'validateWorkflow');
   const compileValidatedWorkflow = vi.spyOn(compiler, 'compileValidatedWorkflow');
+  const compileProjectDraft = vi.spyOn(compiler, 'compileProjectDraft');
   let scanner: SubmissionScannerService;
 
   beforeEach(() => {
     validateWorkflow.mockClear();
     compileValidatedWorkflow.mockClear();
+    compileProjectDraft.mockClear();
     scanner = new SubmissionScannerService(compiler);
   });
 
@@ -172,6 +174,29 @@ describe('SubmissionScannerService', () => {
     expect(outcome.compilation).not.toBeNull();
     expect(outcome.compilation?.contentHash).toMatch(/^[0-9a-f]{64}$/);
     expect(compileValidatedWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves frozen post-delay and seals the compiled policy without consulting a live draft', () => {
+    const graph = editorGraph();
+    Object.assign(graph.nodes[1], { postDelayMs: 1000 });
+    const frozen = source(structuredClone(graph));
+    const submission = target({ ...frozen });
+    // Mutating the author's current graph cannot replace the already frozen policy.
+    Object.assign(graph.nodes[1], { postDelayMs: 2000 });
+    const outcome = scanner.scan(submission);
+    expect(outcome.scanStatus).toBe('PASSED');
+    const ir = outcome.compilation!.runtimeIr;
+    expect(ir).toMatchObject({ minimumRuntimeVersion: '0.3.0' });
+    expect(ir.nodes).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'launch', postDelayMs: 1000 })]),
+    );
+    expect(outcome.compilation!.contentHash).toBe(
+      finalizeWorkflowRevisionContentHash({ source: frozen, runtimeIr: ir as Prisma.JsonObject }),
+    );
+    const unchanged = scanner.scan(target());
+    expect(outcome.compilation!.contentHash).not.toBe(unchanged.compilation!.contentHash);
+    expect(compileValidatedWorkflow).toHaveBeenCalledTimes(2);
+    expect(compileProjectDraft).not.toHaveBeenCalled();
   });
 
   // A retry must not change its answer when a node type is deactivated afterwards.

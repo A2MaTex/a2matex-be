@@ -13,6 +13,7 @@ import {
   WorkflowBindingKind,
   WORKFLOW_NODE_MAX_ATTEMPTS,
   WORKFLOW_NODE_MAX_RETRY_DELAY_MS,
+  WORKFLOW_NODE_MAX_POST_DELAY_MS,
 } from '../../shared/constants/workflow-validation.constant.ts';
 
 // Node IDs are Studio-local identifiers, not database UUIDs, so they only need stable bounded text.
@@ -63,6 +64,7 @@ export const EditorGraphNode = z
     config: EditorGraphJsonObject,
     bindings: EditorGraphJsonObject,
     timeoutMs: z.number().int().min(1).max(MAX_NODE_TIMEOUT_MS).optional(),
+    postDelayMs: z.number().int().min(0).max(WORKFLOW_NODE_MAX_POST_DELAY_MS).optional(),
     retryPolicy: EditorGraphRetryPolicy.optional(),
     errorPolicy: z.enum([NodeErrorPolicy.STOP, NodeErrorPolicy.ERROR_BRANCH]),
     // Presentation metadata belongs to Studio. Preserve JSON properties without

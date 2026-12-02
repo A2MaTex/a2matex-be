@@ -16,6 +16,7 @@ import {
   EDITOR_GRAPH_MAX_NODES,
   WORKFLOW_NODE_MAX_ATTEMPTS,
   WORKFLOW_NODE_MAX_RETRY_DELAY_MS,
+  WORKFLOW_NODE_MAX_POST_DELAY_MS,
   WorkflowBindingKind,
 } from '../../shared/constants/workflow-validation.constant.ts';
 import {
@@ -151,6 +152,7 @@ export const RuntimeIrNode = z
       .record(z.string(), RuntimeInputSource)
       .refine((value) => Object.keys(value).length <= WORKFLOW_INPUT_MAX_FIELDS),
     timeoutMs: z.number().int().min(1).max(MAX_NODE_TIMEOUT_MS),
+    postDelayMs: z.number().int().min(0).max(WORKFLOW_NODE_MAX_POST_DELAY_MS).optional(),
     retryPolicy: z
       .object({
         maxAttempts: z.number().int().min(1).max(WORKFLOW_NODE_MAX_ATTEMPTS),

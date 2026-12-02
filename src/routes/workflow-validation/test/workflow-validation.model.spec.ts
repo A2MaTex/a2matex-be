@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { RuntimeIrNode } from '../../workflow-compiler/workflow-compiler.model.ts';
 import {
   EditorGraph,
   ValidateEditorGraphInput,
@@ -11,6 +12,39 @@ function fixture(name: string): unknown {
 }
 
 describe('Workflow Validation contracts', () => {
+  it('validates static post-delay bounds without coercion or inserting defaults', () => {
+    const { editorGraph } = fixture('valid-minimal.json') as {
+      editorGraph: { nodes: Array<Record<string, unknown>> };
+    };
+    const runtimeNode = {
+      id: 'start',
+      type: 'flow.start',
+      runtimeHandler: 'flow.start',
+      config: {},
+      inputs: {},
+      timeoutMs: 1000,
+      retryPolicy: { maxAttempts: 1, delayMs: 0 },
+      errorPolicy: 'STOP',
+    };
+    expect(RuntimeIrNode.parse(runtimeNode)).not.toHaveProperty('postDelayMs');
+    for (const value of [0, 1, 1000, 300000]) {
+      const graph = structuredClone(editorGraph);
+      graph.nodes[0].postDelayMs = value;
+      expect(EditorGraph.safeParse(graph).success).toBe(true);
+      expect(RuntimeIrNode.parse({ ...runtimeNode, postDelayMs: value }).postDelayMs).toBe(value);
+    }
+    for (const value of [-1, 300001, 1.5, '1000', true, null, [], {}]) {
+      const graph = structuredClone(editorGraph);
+      graph.nodes[0].postDelayMs = value;
+      const parsed = EditorGraph.safeParse(graph);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues[0].path).toEqual(['nodes', 0, 'postDelayMs']);
+      }
+      expect(RuntimeIrNode.safeParse({ ...runtimeNode, postDelayMs: value }).success).toBe(false);
+    }
+  });
+
   it('accepts the strict minimal graph fixture', () => {
     expect(ValidateEditorGraphInput.safeParse(fixture('valid-minimal.json')).success).toBe(true);
   });
