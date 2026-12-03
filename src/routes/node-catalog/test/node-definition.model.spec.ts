@@ -4,8 +4,16 @@ import {
   AndroidKeyCode,
   ANDROID_KEY_EVENT_MIN_RUNTIME_VERSION,
   DEFAULT_ANDROID_NODE_TIMEOUT_MS,
+  DEFAULT_ANDROID_CHECK_ELEMENT_TIMEOUT_MS,
+  MAX_ANDROID_ELEMENT_WAIT_MS,
+  ANDROID_ELEMENT_QUERY_MIN_RUNTIME_VERSION,
 } from '../node-catalog.constant.ts';
-import { NodeDefinitionCatalogContract, NodeDefinitionContract } from '../node-definition.model.ts';
+import {
+  NodeDefinitionCatalogContract,
+  NodeDefinitionContract,
+  NodeInputObjectSchema,
+  NodeObjectSchema,
+} from '../node-definition.model.ts';
 
 const readFixture = (name: string) =>
   JSON.parse(
@@ -35,11 +43,92 @@ describe('NodeDefinitionContract', () => {
     }
   });
 
-  it('validates all 16 predefined authoring nodes', () => {
+  it('validates all 18 predefined authoring nodes', () => {
     const result = NodeDefinitionCatalogContract.parse(BASIC_NODE_DEFINITIONS);
 
-    expect(result).toHaveLength(16);
-    expect(new Set(result.map(({ type }) => type)).size).toBe(16);
+    expect(result).toHaveLength(18);
+    expect(new Set(result.map(({ type }) => type)).size).toBe(18);
+  });
+
+  it('publishes the exact Read Text and combined Check Element contracts', () => {
+    const read = BASIC_NODE_DEFINITIONS.find(({ type }) => type === 'android.read_text')!;
+    const check = BASIC_NODE_DEFINITIONS.find(({ type }) => type === 'android.check_element')!;
+    for (const definition of [read, check]) {
+      expect(definition).toMatchObject({
+        runtimeHandler: definition.type,
+        minimumRuntimeVersion: ANDROID_ELEMENT_QUERY_MIN_RUNTIME_VERSION,
+        configSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+        outputPorts: { ports: ['success', 'error'] },
+        editorHints: {
+          bindingKinds: [
+            'LITERAL',
+            'WORKFLOW_INPUT',
+            'NODE_OUTPUT',
+            'FLOW_VARIABLE',
+            'GLOBAL_VARIABLE',
+          ],
+        },
+        capabilities: ['android.device.control'],
+      });
+      expect(definition.inputSchema.required).toEqual(['selector_id']);
+      expect(definition.inputSchema.properties.selector_id).toEqual({
+        type: 'string',
+        pattern: '^[^\\s:]+:id/[^\\s/]+$',
+      });
+      expect(definition.editorHints).not.toHaveProperty('targeting');
+    }
+    expect(read.defaultTimeoutMs).toBe(DEFAULT_ANDROID_NODE_TIMEOUT_MS);
+    expect(check.defaultTimeoutMs).toBe(DEFAULT_ANDROID_CHECK_ELEMENT_TIMEOUT_MS);
+    expect(check.defaultTimeoutMs).toBe(330000);
+    expect(check.inputSchema.properties.waitMs).toEqual({
+      type: 'integer',
+      minimum: 0,
+      maximum: MAX_ANDROID_ELEMENT_WAIT_MS,
+      default: 0,
+    });
+    expect(read.outputSchema).toEqual({
+      type: 'object',
+      properties: { text: { type: 'string' } },
+      required: ['text'],
+      additionalProperties: false,
+    });
+    expect(check.outputSchema).toEqual({
+      type: 'object',
+      properties: { exists: { type: 'boolean' } },
+      required: ['exists'],
+      additionalProperties: false,
+    });
+    expect(
+      BASIC_NODE_DEFINITIONS.some(({ type }) =>
+        ['android.element_exists', 'android.wait_element'].includes(type),
+      ),
+    ).toBe(false);
+  });
+
+  it('allows selector_id only in input schemas without widening config/output naming', () => {
+    const shape = {
+      type: 'object',
+      properties: { selector_id: { type: 'string' } },
+      required: ['selector_id'],
+      additionalProperties: false,
+    };
+    expect(NodeInputObjectSchema.safeParse(shape).success).toBe(true);
+    expect(NodeObjectSchema.safeParse(shape).success).toBe(false);
+    for (const field of ['bad field', '_bad', 'Uppercase', 'bad.field', 'a'.repeat(101)]) {
+      expect(
+        NodeInputObjectSchema.safeParse({
+          ...shape,
+          properties: { [field]: { type: 'string' } },
+          required: [field],
+        }).success,
+      ).toBe(false);
+    }
+    const definition = BASIC_NODE_DEFINITIONS.find(({ type }) => type === 'android.read_text')!;
+    for (const field of ['configSchema', 'outputSchema']) {
+      expect(NodeDefinitionContract.safeParse({ ...definition, [field]: shape }).success).toBe(
+        false,
+      );
+    }
   });
 
   it('publishes the Key Event dropdown without changing navigation nodes', () => {

@@ -65,7 +65,7 @@ function objectSchema(fieldNamePattern: RegExp) {
 }
 
 export const NodeObjectSchema = objectSchema(NODE_FIELD_NAME_PATTERN);
-const TargetBindingObjectSchema = objectSchema(TARGET_BINDING_FIELD_NAME_PATTERN);
+export const NodeInputObjectSchema = objectSchema(TARGET_BINDING_FIELD_NAME_PATTERN);
 
 const NodeOutputPortContract = z.enum([
   NodeOutputPort.SUCCESS,
@@ -107,7 +107,7 @@ const TargetMode = z.enum(['ABSOLUTE_PIXELS', 'SCREEN_PERCENT', 'SELECTOR_ID', '
 const TargetModeDefinition = z
   .object({
     mode: TargetMode,
-    bindingSchema: TargetBindingObjectSchema,
+    bindingSchema: NodeInputObjectSchema,
   })
   .strict();
 
@@ -215,7 +215,7 @@ export const NodeDefinitionContract = z
       .regex(STRICT_SEMANTIC_VERSION_PATTERN),
     defaultTimeoutMs: z.number().int().positive().max(MAX_NODE_TIMEOUT_MS),
     configSchema: NodeObjectSchema,
-    inputSchema: NodeObjectSchema,
+    inputSchema: NodeInputObjectSchema,
     outputSchema: NodeObjectSchema,
     outputPorts: NodeOutputPortsContract,
     editorHints: NodeEditorHintsContract,

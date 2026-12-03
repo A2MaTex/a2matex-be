@@ -63,6 +63,92 @@ const postDelayParity = JSON.parse(
   }>;
 };
 
+const elementQueryParity = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'element-query-parity.json'), 'utf8'),
+) as {
+  graphs: Record<string, EditorGraphType>;
+  inputSchema: unknown;
+  runtimeIr: Record<string, RuntimeIrType>;
+  cases: Array<{
+    name: string;
+    graph: string;
+    nodeOverrides?: Record<string, Partial<EditorGraphType['nodes'][number]>>;
+    inputSchema?: unknown;
+    definitionMinimumVersion?: string;
+    expectedMinimumRuntimeVersion?: string;
+    expectedNodeOverrides?: Record<string, Partial<RuntimeIrType['nodes'][number]>>;
+    expectedDiagnostics?: Array<{ code: string; path: Array<string | number> }>;
+  }>;
+};
+
+describe('element query compiler acceptance', () => {
+  const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);
+
+  it.each(elementQueryParity.cases)('$name', (fixture) => {
+    const graph = structuredClone(elementQueryParity.graphs[fixture.graph]);
+    for (const node of graph.nodes) Object.assign(node, fixture.nodeOverrides?.[node.id]);
+    const inputSchema = structuredClone(fixture.inputSchema ?? elementQueryParity.inputSchema);
+    const definitions = structuredClone(BASIC_NODE_DEFINITIONS).map((definition) =>
+      definition.type === 'android.read_text' && fixture.definitionMinimumVersion
+        ? { ...definition, minimumRuntimeVersion: fixture.definitionMinimumVersion }
+        : definition,
+    );
+    const before = structuredClone({ graph, inputSchema, definitions });
+    const result = compiler.compileWorkflow(graph, inputSchema, definitions);
+    expect({ graph, inputSchema, definitions }).toEqual(before);
+    if (fixture.expectedDiagnostics) {
+      expect(result.success).toBe(false);
+      expect(result.validation.errors.map(({ code, path }) => ({ code, path }))).toEqual(
+        fixture.expectedDiagnostics,
+      );
+      expect(result).not.toHaveProperty('runtimeIr');
+      return;
+    }
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    const expected = structuredClone(elementQueryParity.runtimeIr[fixture.graph]);
+    expected.inputSchema = inputSchema as RuntimeIrType['inputSchema'];
+    expected.minimumRuntimeVersion = fixture.expectedMinimumRuntimeVersion ?? '0.3.0';
+    for (const node of expected.nodes)
+      Object.assign(node, fixture.expectedNodeOverrides?.[node.id]);
+    expect(result.runtimeIr).toEqual(expected);
+
+    // Submission scanning validates its frozen definition manifest before the same compiler entry.
+    const frozen = compiler.validateWorkflow(
+      graph,
+      inputSchema,
+      JSON.parse(JSON.stringify(definitions)),
+    );
+    expect(frozen.success).toBe(true);
+    if (frozen.success) expect(compiler.compileValidatedWorkflow(frozen)).toEqual(result);
+    expect({ graph, inputSchema, definitions }).toEqual(before);
+  });
+
+  it('compiles the stored draft with one catalog read and preserves the source version', async () => {
+    const repository = {
+      getProjectDraft: vi.fn().mockResolvedValue({
+        editorGraph: elementQueryParity.graphs.check,
+        inputSchema: elementQueryParity.inputSchema,
+        version: 7,
+      }),
+      getActiveNodeDefinitions: vi.fn().mockResolvedValue(
+        BASIC_NODE_DEFINITIONS.map(({ capabilities, ...definition }) => ({
+          ...definition,
+          NodeDefinitionCapability: capabilities.map((code) => ({ Capability: { code } })),
+        })),
+      ),
+    };
+    const result = await new WorkflowCompilerService(
+      repository as unknown as WorkflowCompilerRepo,
+    ).compileProjectDraft('query-project');
+    expect(result.success).toBe(true);
+    expect(result.sourceDraftVersion).toBe(7);
+    if (result.success) expect(result.runtimeIr).toEqual(elementQueryParity.runtimeIr.check);
+    expect(repository.getProjectDraft).toHaveBeenCalledTimes(1);
+    expect(repository.getActiveNodeDefinitions).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('post-delay compiler acceptance', () => {
   const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);
 
