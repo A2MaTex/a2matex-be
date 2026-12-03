@@ -5,7 +5,11 @@ import {
   MAX_NODE_TIMEOUT_MS,
   NodeErrorPolicy,
 } from '../node-catalog/node-catalog.constant.ts';
-import { NodeDefinitionContract, NodeObjectSchema } from '../node-catalog/node-definition.model.ts';
+import {
+  NodeDefinitionContract,
+  NodeInputObjectSchema,
+  NodeObjectSchema,
+} from '../node-catalog/node-definition.model.ts';
 import {
   EDITOR_GRAPH_IDENTIFIER_MAX_LENGTH,
   WorkflowValidationDiagnosticCode,
@@ -109,7 +113,7 @@ export const WorkflowNodeDefinition = z
   .object({
     type: NodeDefinitionContract.shape.type,
     configSchema: NodeObjectSchema,
-    inputSchema: NodeObjectSchema.optional(),
+    inputSchema: NodeInputObjectSchema.optional(),
     outputSchema: NodeObjectSchema.optional(),
     outputPorts: NodeDefinitionContract.shape.outputPorts,
     editorHints: NodeDefinitionContract.shape.editorHints,

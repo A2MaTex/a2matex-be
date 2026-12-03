@@ -26,6 +26,29 @@ function storedDefinition(type: string, minimumRuntimeVersion: string) {
 }
 
 describe('NodeCatalogService', () => {
+  it('filters query nodes until 0.3.0 and preserves the older filtered catalog hash', async () => {
+    const definitions = BASIC_NODE_DEFINITIONS.map((node) =>
+      storedDefinition(node.type, node.minimumRuntimeVersion),
+    );
+    const getActiveCatalog = vi.fn().mockResolvedValue(definitions);
+    const service = new NodeCatalogService({ getActiveCatalog } as unknown as NodeCatalogRepo);
+    const older = await service.getCatalog({ runtimeVersion: '0.2.0' });
+    const supported = await service.getCatalog({ runtimeVersion: '0.3.0' });
+    const queryTypes = ['android.read_text', 'android.check_element'];
+    expect(older.nodes.some(({ type }) => queryTypes.includes(type))).toBe(false);
+    expect(supported.nodes.filter(({ type }) => queryTypes.includes(type))).toHaveLength(2);
+    expect(GetNodeCatalogOutput.safeParse(supported).success).toBe(true);
+    expect(supported.catalogHash).not.toBe(older.catalogHash);
+    expect((await service.getCatalog({ runtimeVersion: '0.3.0' })).catalogHash).toBe(
+      supported.catalogHash,
+    );
+    getActiveCatalog.mockResolvedValue(
+      definitions.filter(({ type }) => !queryTypes.includes(type)),
+    );
+    expect((await service.getCatalog({ runtimeVersion: '0.2.0' })).catalogHash).toBe(
+      older.catalogHash,
+    );
+  });
   it('adds Key Event only for supporting runtimes and preserves the old catalog hash', async () => {
     const definitions = BASIC_NODE_DEFINITIONS.map((node) =>
       storedDefinition(node.type, node.minimumRuntimeVersion),

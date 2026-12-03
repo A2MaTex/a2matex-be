@@ -33,6 +33,7 @@ export const AndroidKeyCode = {
 } as const;
 
 export const ANDROID_KEY_EVENT_MIN_RUNTIME_VERSION = '0.1.1';
+export const ANDROID_ELEMENT_QUERY_MIN_RUNTIME_VERSION = '0.3.0';
 
 export const SwitchOperator = {
   EQ: 'EQ',
@@ -70,6 +71,9 @@ export const MAX_ANDROID_PACKAGE_NAME_LENGTH = 255;
 export const MAX_ANDROID_COORDINATE = 100_000;
 export const MAX_SWIPE_DURATION_MS = 60_000;
 export const MAX_ANDROID_INPUT_TEXT_LENGTH = 10_000;
+export const MAX_ANDROID_ELEMENT_WAIT_MS = 300_000;
+export const DEFAULT_ANDROID_CHECK_ELEMENT_TIMEOUT_MS =
+  MAX_ANDROID_ELEMENT_WAIT_MS + DEFAULT_ANDROID_NODE_TIMEOUT_MS;
 
 // example: android.device.startApp, flow.branch.condition, flow.delay
 export const NODE_TYPE_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
