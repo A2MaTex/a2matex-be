@@ -26,6 +26,7 @@ import {
 } from './workflow-compiler.constant.ts';
 import {
   WorkflowValidationOutput,
+  WorkflowNodeMessages,
   type EditorGraphType,
   type WorkflowValidationOutputType,
 } from '../workflow-validation/workflow-validation.model.ts';
@@ -153,6 +154,7 @@ export const RuntimeIrNode = z
       .refine((value) => Object.keys(value).length <= WORKFLOW_INPUT_MAX_FIELDS),
     timeoutMs: z.number().int().min(1).max(MAX_NODE_TIMEOUT_MS),
     postDelayMs: z.number().int().min(0).max(WORKFLOW_NODE_MAX_POST_DELAY_MS).optional(),
+    messages: WorkflowNodeMessages.optional(),
     retryPolicy: z
       .object({
         maxAttempts: z.number().int().min(1).max(WORKFLOW_NODE_MAX_ATTEMPTS),

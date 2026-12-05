@@ -1,4 +1,7 @@
 import { readFileSync } from 'node:fs';
+import type { KeyService } from '../../../../shared/services/key.service.ts';
+import { ProductReleasePackageService } from '../../../product-release/services/product-release-package.service.ts';
+import type { BuildPackageInput } from '../../../product-release/types/product-release-package.types.ts';
 import type { Prisma } from '../../../../generated/prisma/client.ts';
 import { NodeCategory } from '../../../node-catalog/node-catalog.constant.ts';
 import { BASIC_NODE_DEFINITIONS } from '../../../node-catalog/definitions/basic-node-definitions.ts';
@@ -15,6 +18,10 @@ import { SubmissionScannerService } from '../submission-scanner.service.ts';
 
 vi.mock('../../../workflow-compiler/workflow-compiler.repo.ts', () => ({
   WorkflowCompilerRepo: class WorkflowCompilerRepo {},
+}));
+
+vi.mock('../../../../shared/services/key.service.ts', () => ({
+  KeyService: class KeyService {},
 }));
 
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111';
@@ -174,6 +181,75 @@ describe('SubmissionScannerService', () => {
     expect(outcome.compilation).not.toBeNull();
     expect(outcome.compilation?.contentHash).toMatch(/^[0-9a-f]{64}$/);
     expect(compileValidatedWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves frozen publisher messages through hashing and the encrypted-package handoff', async () => {
+    const graph = editorGraph();
+    const messages = { success: 'Đã gửi lệnh mở ứng dụng', failure: 'Unable to open app' };
+    Object.assign(graph.nodes[1], { messages });
+    const frozen = source(structuredClone(graph));
+    const submission = target({ ...frozen });
+    messages.success = 'Changed live draft';
+    const outcome = scanner.scan(submission);
+    expect(outcome.scanStatus).toBe('PASSED');
+    const compiled = outcome.compilation!;
+    expect(compiled.runtimeIr).toMatchObject({
+      minimumRuntimeVersion: '0.3.0',
+      nodes: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'launch',
+          messages: { success: 'Đã gửi lệnh mở ứng dụng', failure: 'Unable to open app' },
+        }),
+      ]),
+    });
+    expect(compiled.contentHash).toBe(
+      finalizeWorkflowRevisionContentHash({
+        source: frozen,
+        runtimeIr: compiled.runtimeIr as Prisma.JsonObject,
+      }),
+    );
+    expect(scanner.scan(submission).compilation).toEqual(compiled);
+    const changed = scanner.scan(target({ ...source(graph) }));
+    expect(changed.compilation!.contentHash).not.toBe(compiled.contentHash);
+    expect(compileProjectDraft).not.toHaveBeenCalled();
+
+    // Capture the actual encryption input without loading application secrets or a live key service.
+    const encrypt = vi.fn().mockResolvedValue({
+      ciphertext: Buffer.from('controlled encrypted workflow'),
+      nonce: Buffer.alloc(12),
+    });
+    const keyService = {
+      generate: vi
+        .fn()
+        .mockReturnValue({ wrappedKey: Buffer.alloc(48), keyNonce: Buffer.alloc(12) }),
+      withKey: vi.fn(
+        async (
+          _id: string,
+          _wrapped: Buffer,
+          _nonce: Buffer,
+          operation: (key: Buffer) => Promise<unknown>,
+        ) => operation(Buffer.alloc(32)),
+      ),
+      encrypt,
+    };
+    const packageService = new ProductReleasePackageService(keyService as unknown as KeyService);
+    const result = await packageService.buildPackage({
+      productId: PRODUCT_ID,
+      releaseId: REVISION_ID,
+      version: '1.0.0',
+      minimumLauncherVersion: '0.1.0',
+      minimumRuntimeVersion: '0.3.0',
+      inputSchema: frozen.inputSchema,
+      runtimeIr: compiled.runtimeIr as unknown as BuildPackageInput['runtimeIr'],
+    });
+    expect(encrypt).toHaveBeenCalledTimes(1);
+    const encryptedInput = JSON.parse((encrypt.mock.calls[0][0] as Buffer).toString('utf8'));
+    expect(encryptedInput).toEqual(compiled.runtimeIr);
+    expect(result.packageBuffer.includes(Buffer.from('Đã gửi lệnh mở ứng dụng'))).toBe(false);
+    expect(result.packageBuffer.includes(Buffer.from('messages.json'))).toBe(false);
+    // Standard ZIP end record contains the entry count; this package has no ZIP comment.
+    expect(result.packageBuffer.readUInt16LE(result.packageBuffer.length - 12)).toBe(3);
+    expect(result.packageBuffer.includes(Buffer.from('workflow.enc'))).toBe(true);
   });
 
   it('preserves frozen post-delay and seals the compiled policy without consulting a live draft', () => {

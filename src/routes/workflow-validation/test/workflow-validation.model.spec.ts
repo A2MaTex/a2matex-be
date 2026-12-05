@@ -12,6 +12,70 @@ function fixture(name: string): unknown {
 }
 
 describe('Workflow Validation contracts', () => {
+  it('shares strict publisher-message validation between source and IR without defaults', () => {
+    const { editorGraph } = fixture('valid-minimal.json') as {
+      editorGraph: { nodes: Array<Record<string, unknown>> };
+    };
+    const runtimeNode = {
+      id: 'start',
+      type: 'flow.start',
+      runtimeHandler: 'flow.start',
+      config: {},
+      inputs: {},
+      timeoutMs: 1000,
+      retryPolicy: { maxAttempts: 1, delayMs: 0 },
+      errorPolicy: 'STOP',
+    };
+    expect(EditorGraph.parse(editorGraph).nodes[0]).not.toHaveProperty('messages');
+    expect(RuntimeIrNode.parse(runtimeNode)).not.toHaveProperty('messages');
+    const parity = fixture('publisher-message-parity.json') as {
+      textCases: Array<{ unit: string; repeat: number; suffix?: string; valid: boolean }>;
+    };
+    const valid = [
+      {},
+      { success: '', failure: '' },
+      { success: 'Done' },
+      { failure: 'Failed' },
+      { success: '  Đã chạm 👋\n${value} {{value}} <b>literal</b>  ' },
+      { success: String.raw`\u0000` },
+      { success: ' \n\t' },
+    ];
+    const invalid = [
+      null,
+      [],
+      'Done',
+      true,
+      { extra: 'secret' },
+      { success: null },
+      { success: 1 },
+      { failure: false },
+      { success: { kind: 'LITERAL', value: 'Done' } },
+      { success: 'bad\u0000text' },
+      { success: '\ud800' },
+      { failure: '\udfff' },
+    ];
+    const cases = [
+      ...valid.map((messages) => ({ messages, accepted: true })),
+      ...invalid.map((messages) => ({ messages, accepted: false })),
+      ...parity.textCases.map(({ unit, repeat, suffix, valid }) => ({
+        messages: { success: unit.repeat(repeat) + (suffix ?? '') },
+        accepted: valid,
+      })),
+    ];
+    for (const { messages, accepted } of cases) {
+      const graph = structuredClone(editorGraph);
+      graph.nodes[0].messages = messages;
+      const source = EditorGraph.safeParse(graph);
+      const ir = RuntimeIrNode.safeParse({ ...runtimeNode, messages });
+      expect(source.success).toBe(accepted);
+      expect(ir.success).toBe(accepted);
+      if (source.success && ir.success) {
+        expect(source.data.nodes[0].messages).toEqual(messages);
+        expect(ir.data.messages).toEqual(messages);
+      }
+    }
+  });
+
   it('validates static post-delay bounds without coercion or inserting defaults', () => {
     const { editorGraph } = fixture('valid-minimal.json') as {
       editorGraph: { nodes: Array<Record<string, unknown>> };
