@@ -18,6 +18,7 @@ import {
   WORKFLOW_NODE_MAX_ATTEMPTS,
   WORKFLOW_NODE_MAX_RETRY_DELAY_MS,
   WORKFLOW_NODE_MAX_POST_DELAY_MS,
+  WORKFLOW_NODE_MESSAGE_MAX_UTF8_BYTES,
 } from '../../shared/constants/workflow-validation.constant.ts';
 
 // Node IDs are Studio-local identifiers, not database UUIDs, so they only need stable bounded text.
@@ -59,6 +60,23 @@ export const EditorGraphRetryPolicy = z
   })
   .strict();
 
+// Unicode mode matches lone surrogates without rejecting valid emoji pairs.
+// Check before UTF-8 encoding can replace malformed text with U+FFFD.
+const WorkflowNodeMessage = z
+  .string()
+  .refine(
+    (value) =>
+      !value.includes('\u0000') &&
+      !/[\uD800-\uDFFF]/u.test(value) &&
+      Buffer.byteLength(value, 'utf8') <= WORKFLOW_NODE_MESSAGE_MAX_UTF8_BYTES,
+    { message: 'Message must be valid Unicode without NUL and within the UTF-8 byte limit' },
+  );
+
+export const WorkflowNodeMessages = z.strictObject({
+  success: WorkflowNodeMessage.optional(),
+  failure: WorkflowNodeMessage.optional(),
+});
+
 // A node keeps static config separate from bindings. Only explicit Android targeting modes
 // validate literal bindings here; other bindings remain opaque.
 export const EditorGraphNode = z
@@ -69,6 +87,7 @@ export const EditorGraphNode = z
     bindings: EditorGraphJsonObject,
     timeoutMs: z.number().int().min(1).max(MAX_NODE_TIMEOUT_MS).optional(),
     postDelayMs: z.number().int().min(0).max(WORKFLOW_NODE_MAX_POST_DELAY_MS).optional(),
+    messages: WorkflowNodeMessages.optional(),
     retryPolicy: EditorGraphRetryPolicy.optional(),
     errorPolicy: z.enum([NodeErrorPolicy.STOP, NodeErrorPolicy.ERROR_BRANCH]),
     // Presentation metadata belongs to Studio. Preserve JSON properties without

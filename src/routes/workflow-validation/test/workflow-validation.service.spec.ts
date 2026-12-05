@@ -89,6 +89,7 @@ describe('WorkflowValidationService', () => {
 
   it('rejects graph JSON larger than 1 MiB before catalog access', async () => {
     const largeGraph = graph();
+    largeGraph.nodes[0].messages = { success: 'x'.repeat(1024) };
     largeGraph.nodes[0].config = { text: 'x'.repeat(1_048_576) };
 
     await expect(service.validate(largeGraph)).rejects.toThrow('Error.EditorGraphPayloadTooLarge');

@@ -81,6 +81,131 @@ const elementQueryParity = JSON.parse(
   }>;
 };
 
+const publisherMessageParity = JSON.parse(
+  fs.readFileSync(
+    path.join(import.meta.dirname, 'fixtures', 'publisher-message-parity.json'),
+    'utf8',
+  ),
+) as {
+  graphs: Record<string, EditorGraphType>;
+  inputSchema: unknown;
+  runtimeIr: Record<string, RuntimeIrType>;
+  cases: Array<{
+    name: string;
+    graph: string;
+    nodeId: string;
+    messages?: unknown;
+    postDelayMs?: number;
+    expectedPostDelayMs?: number;
+    definitionMinimumVersion?: string;
+    expectedMessages?: { success?: string; failure?: string };
+    expectedMinimumRuntimeVersion?: string;
+    expectedDiagnostics?: Array<{ code: string; path: Array<string | number> }>;
+  }>;
+};
+
+describe('publisher-message compiler acceptance', () => {
+  const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);
+
+  it.each(publisherMessageParity.cases)('$name', (fixture) => {
+    const graph = structuredClone(publisherMessageParity.graphs[fixture.graph]);
+    const node = graph.nodes.find(({ id }) => id === fixture.nodeId)!;
+    if (Object.hasOwn(fixture, 'messages')) Object.assign(node, { messages: fixture.messages });
+    if (fixture.postDelayMs !== undefined) node.postDelayMs = fixture.postDelayMs;
+    const definitions = structuredClone(BASIC_NODE_DEFINITIONS).map((definition) =>
+      definition.type === 'flow.delay' && fixture.definitionMinimumVersion
+        ? { ...definition, minimumRuntimeVersion: fixture.definitionMinimumVersion }
+        : definition,
+    );
+    const before = structuredClone({ graph, definitions });
+    const result = compiler.compileWorkflow(graph, publisherMessageParity.inputSchema, definitions);
+    expect({ graph, definitions }).toEqual(before);
+    if (fixture.expectedDiagnostics) {
+      expect(result.success).toBe(false);
+      expect(result.validation.errors.map(({ code, path }) => ({ code, path }))).toEqual(
+        fixture.expectedDiagnostics,
+      );
+      expect(result).not.toHaveProperty('runtimeIr');
+      expect(JSON.stringify(result)).not.toContain('Hidden');
+      return;
+    }
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    const expected = structuredClone(publisherMessageParity.runtimeIr[fixture.graph]);
+    expected.minimumRuntimeVersion = fixture.expectedMinimumRuntimeVersion!;
+    const expectedNode = expected.nodes.find(({ id }) => id === fixture.nodeId)!;
+    if (fixture.expectedMessages) expectedNode.messages = fixture.expectedMessages;
+    if (fixture.expectedPostDelayMs !== undefined)
+      expectedNode.postDelayMs = fixture.expectedPostDelayMs;
+    expect(result.runtimeIr).toEqual(expected);
+    const frozen = compiler.validateWorkflow(
+      graph,
+      publisherMessageParity.inputSchema,
+      definitions,
+    );
+    expect(frozen.success).toBe(true);
+    if (frozen.success) expect(compiler.compileValidatedWorkflow(frozen)).toEqual(result);
+    expect({ graph, definitions }).toEqual(before);
+  });
+
+  it('preserves message policy through the live draft compiler without additional reads', async () => {
+    const graph = structuredClone(publisherMessageParity.graphs.acyclic);
+    graph.nodes[1].messages = { success: 'Done', failure: '' };
+    const repository = {
+      getProjectDraft: vi.fn().mockResolvedValue({
+        editorGraph: graph,
+        inputSchema: publisherMessageParity.inputSchema,
+        version: 11,
+      }),
+      getActiveNodeDefinitions: vi.fn().mockResolvedValue(
+        BASIC_NODE_DEFINITIONS.map(({ capabilities, ...definition }) => ({
+          ...definition,
+          NodeDefinitionCapability: capabilities.map((code) => ({ Capability: { code } })),
+        })),
+      ),
+    };
+    const result = await new WorkflowCompilerService(
+      repository as unknown as WorkflowCompilerRepo,
+    ).compileProjectDraft('project');
+    expect(result.success).toBe(true);
+    expect(result.sourceDraftVersion).toBe(11);
+    if (result.success && result.runtimeIr) {
+      expect(result.runtimeIr.nodes[1].messages).toEqual({ success: 'Done' });
+    }
+    expect(repository.getProjectDraft).toHaveBeenCalledTimes(1);
+    expect(repository.getActiveNodeDefinitions).toHaveBeenCalledTimes(1);
+    expect(graph.nodes[1].messages).toEqual({ success: 'Done', failure: '' });
+  });
+
+  it('keeps the aggregate IR size limit when individually valid messages expand escaped JSON', () => {
+    const graph = structuredClone(publisherMessageParity.graphs.acyclic);
+    graph.nodes = Array.from({ length: 500 }, (_, index): EditorGraphType['nodes'][number] => ({
+      ...structuredClone(graph.nodes[1]),
+      id: `n${index}`,
+      type: index === 0 ? 'flow.start' : index === 499 ? 'flow.end' : 'flow.delay',
+      bindings: index === 0 || index === 499 ? {} : { durationMs: { kind: 'LITERAL', value: 10 } },
+      messages: { success: '\u0001'.repeat(1024), failure: '\u0002'.repeat(1024) },
+    }));
+    graph.entryNodeId = 'n0';
+    graph.edges = graph.nodes.slice(1).map((node, index) => ({
+      id: `e${index}`,
+      sourceNodeId: `n${index}`,
+      sourcePort: 'success',
+      targetNodeId: node.id,
+    }));
+    const result = compiler.compileWorkflow(
+      graph,
+      publisherMessageParity.inputSchema,
+      BASIC_NODE_DEFINITIONS,
+    );
+    expect(result.success).toBe(false);
+    expect(result.validation.errors.map(({ code }) => code)).toEqual([
+      'RUNTIME_IR_PAYLOAD_TOO_LARGE',
+    ]);
+    expect(result).not.toHaveProperty('runtimeIr');
+  });
+});
+
 describe('element query compiler acceptance', () => {
   const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);
 
