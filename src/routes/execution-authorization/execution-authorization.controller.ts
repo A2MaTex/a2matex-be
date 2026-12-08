@@ -87,8 +87,11 @@ export class ExecutionAuthorizationController {
     params: RenewalAuthorizationParamsDTO,
     @Body(new CustomZodValidationPipe(RenewalAuthorizationInputDTO))
     body: RenewalAuthorizationInputDTO,
+    // Rejects any query string. The type stays off the DTO class on purpose:
+    // Swagger turns an empty object DTO into a parameter nestjs-zod refuses to
+    // clean up, which would drop the whole OpenAPI document.
     @Query(new CustomZodValidationPipe(RenewalAuthorizationQueryDTO))
-    _query: RenewalAuthorizationQueryDTO,
+    _query: unknown,
     @ActiveUser('userId') userId: string,
     @Res({ passthrough: true }) response: Response,
   ) {

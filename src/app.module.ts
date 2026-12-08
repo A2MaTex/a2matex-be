@@ -40,6 +40,7 @@ import { SharedModule } from './shared/shared.module.js';
 import { ConfigModule } from '@nestjs/config';
 import { ProductReleaseModule } from './routes/product-release/product-release.module.ts';
 import { LauncherModule } from './routes/launcher/launcher.module.ts';
+import { AdminAnalyticsModule } from './routes/admin-analytics/admin-analytics.module.ts';
 
 @Module({
   imports: [
@@ -73,6 +74,7 @@ import { LauncherModule } from './routes/launcher/launcher.module.ts';
     SharedModule,
     ProductReleaseModule,
     LauncherModule,
+    AdminAnalyticsModule,
     ConfigModule.forRoot({
       isGlobal: true,
     }),
