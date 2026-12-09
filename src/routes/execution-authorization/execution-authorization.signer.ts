@@ -88,7 +88,9 @@ export class ExecutionAuthorizationSigner implements OnModuleInit {
     return id;
   }
 
-  validateRuntimeKey(request: InitialAuthorizationRequestType): KeyObject {
+  validateRuntimeKey(
+    request: Pick<InitialAuthorizationRequestType, 'runtimePublicKey' | 'runtimeKeyThumbprint'>,
+  ): KeyObject {
     try {
       const der = Buffer.from(request.runtimePublicKey, 'base64');
       if (der.toString('base64') !== request.runtimePublicKey) throw new Error();

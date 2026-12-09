@@ -1,4 +1,4 @@
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -22,7 +22,12 @@ import {
   ExecutionAuthorizationSigner,
   type ExecutionSigningConfig,
 } from '../execution-authorization.signer.ts';
-import { InitialAuthorizationRequestType } from '../execution-authorization.model.ts';
+import type {
+  InitialAuthorizationRequestType,
+  ReauthorizationRequestType,
+  InitialLeaseResult,
+  LeaseClaims,
+} from '../execution-authorization.model.ts';
 
 const signingConfig: ExecutionSigningConfig = envConfig;
 
@@ -44,6 +49,8 @@ const suite = url ? describe : describe.skip;
 const ed = generateKeyPairSync('ed25519');
 const rsa = generateKeyPairSync('rsa', { modulusLength: 3072, publicExponent: 65537 });
 const der = rsa.publicKey.export({ type: 'spki', format: 'der' });
+const freshRSA = generateKeyPairSync('rsa', { modulusLength: 3072, publicExponent: 65537 });
+const freshDER = freshRSA.publicKey.export({ type: 'spki', format: 'der' });
 const ids = {
   user: randomUUID(),
   product: randomUUID(),
@@ -61,6 +68,7 @@ let releaseKeys: { wrappedKey: Buffer; keyNonce: Buffer };
 let allowed = true,
   releaseAllowed = true,
   accessUntil: Date | null = null;
+let entitlementId = ids.entitlement;
 function request(): InitialAuthorizationRequestType {
   return {
     requestId: randomUUID(),
@@ -74,6 +82,36 @@ function request(): InitialAuthorizationRequestType {
     runtimeKeyThumbprint: createHash('sha256').update(der).digest('hex'),
     previousLeaseFamilyId: null,
   };
+}
+function reauthorizationRequest(
+  data: InitialAuthorizationRequestType,
+  familyId: string,
+): ReauthorizationRequestType {
+  return {
+    ...data,
+    requestId: randomUUID(),
+    purpose: 'REAUTHORIZE',
+    previousLeaseFamilyId: familyId,
+    runtimeSessionId: randomUUID(),
+    runtimePublicKey: freshDER.toString('base64'),
+    runtimeKeyThumbprint: createHash('sha256').update(freshDER).digest('hex'),
+  };
+}
+function claims(lease: string): LeaseClaims {
+  return JSON.parse(Buffer.from(lease.split('.')[1]!, 'base64url').toString());
+}
+function authorization(result: InitialLeaseResult) {
+  return { lease: result.lease, keyEnvelope: result.keyEnvelope, serverTime: result.serverTime };
+}
+async function expiredExecution() {
+  const clock = vi.spyOn(repo, 'now').mockResolvedValue(new Date('2026-12-07T12:00:00.000Z'));
+  const data = request();
+  const initial = await service.issueInitial({ userId: ids.user, data });
+  const base = await prisma.executionLease.findUniqueOrThrow({
+    where: { id: initial.leaseFamilyId },
+  });
+  clock.mockResolvedValue(base.expiresAt); // Exact equality, with real DB locks/transactions.
+  return { clock, data, initial, base, fresh: reauthorizationRequest(data, base.id) };
 }
 
 suite('Initial issuer with real PostgreSQL transaction/uniqueness guards', () => {
@@ -149,7 +187,7 @@ suite('Initial issuer with real PostgreSQL transaction/uniqueness guards', () =>
       } as never,
       {
         lockForAuthorization: async () => ({
-          entitlementId: ids.entitlement,
+          entitlementId,
           startsAt: new Date(0),
           expiresAt: accessUntil,
           now: new Date(),
@@ -166,6 +204,7 @@ suite('Initial issuer with real PostgreSQL transaction/uniqueness guards', () =>
     allowed = true;
     releaseAllowed = true;
     accessUntil = null;
+    entitlementId = ids.entitlement;
     envConfig.EXECUTION_LEASE_DURATION_SECONDS = 1800;
     envConfig.EXECUTION_LEASE_RENEWAL_LEAD_SECONDS = 600;
     await prisma.executionAuthorizationRequest.deleteMany();
@@ -465,5 +504,334 @@ suite('Initial issuer with real PostgreSQL transaction/uniqueness guards', () =>
     const recovered = await service.issueInitial({ userId: ids.user, data });
     expect(recovered).toMatchObject({ lease: first.lease, leaseId: first.leaseId, replayed: true });
     expect(await prisma.executionLease.count()).toBe(1);
+  });
+
+  it('reauthorizes one expired family, opens only with the new key, replays and renews the new binding', async () => {
+    const { clock, data, initial, base, fresh } = await expiredExecution();
+    const encrypt = signer.encryptContentKey.bind(signer);
+    let borrowed: Buffer | undefined;
+    vi.spyOn(signer, 'encryptContentKey').mockImplementation((key, publicKey) => {
+      expect(context.hasTransaction()).toBe(false);
+      borrowed = key;
+      return encrypt(key, publicKey);
+    });
+    const first = await service.reauthorize({ userId: ids.user, data: fresh });
+    expect(borrowed?.every((byte) => byte === 0)).toBe(true);
+    const row = await prisma.executionLease.findUniqueOrThrow({ where: { id: base.id } });
+    const receipt = await repo.findReceipt(ids.user, fresh.requestId);
+    expect(row).toMatchObject({
+      id: base.id,
+      executionId: base.executionId,
+      userId: base.userId,
+      entitlementId: base.entitlementId,
+      productId: base.productId,
+      productReleaseId: base.productReleaseId,
+      packageHash: base.packageHash,
+      createdAt: base.createdAt,
+      deletedAt: base.deletedAt,
+      sequence: 2,
+      runtimeSessionId: fresh.runtimeSessionId,
+      runtimeKeyThumbprint: fresh.runtimeKeyThumbprint,
+    });
+    expect(row.currentLeaseId).not.toBe(base.currentLeaseId);
+    expect(receipt).toMatchObject({
+      operation: 'REAUTHORIZE',
+      state: 'COMMITTED',
+      leaseId: row.currentLeaseId,
+      ownerToken: null,
+    });
+    expect(await prisma.executionLease.count()).toBe(1);
+    const [header, payload, signature] = first.lease.split('.');
+    expect(
+      verify(
+        null,
+        Buffer.from(`${header}.${payload}`),
+        ed.publicKey,
+        Buffer.from(signature!, 'base64url'),
+      ),
+    ).toBe(true);
+    const plaintext = privateDecrypt(
+      { key: freshRSA.privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+      Buffer.from(first.keyEnvelope.encryptedKey, 'base64'),
+    );
+    const oldPlaintext = privateDecrypt(
+      { key: rsa.privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+      Buffer.from(initial.keyEnvelope.encryptedKey, 'base64'),
+    );
+    expect(plaintext).toEqual(oldPlaintext);
+    expect(() =>
+      privateDecrypt(
+        { key: rsa.privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+        Buffer.from(first.keyEnvelope.encryptedKey, 'base64'),
+      ),
+    ).toThrow();
+    plaintext.fill(0);
+    oldPlaintext.fill(0);
+    const replay = await service.reauthorize({ userId: ids.user, data: fresh });
+    expect(replay).toMatchObject({
+      lease: first.lease,
+      leaseId: first.leaseId,
+      sequence: 2,
+      replayed: true,
+    });
+    expect(await prisma.executionLease.findUnique({ where: { id: base.id } })).toEqual(row);
+    expect(await repo.findReceipt(ids.user, fresh.requestId)).toEqual(receipt);
+    await expect(service.issueInitial({ userId: ids.user, data })).rejects.toThrow(
+      'Error.AuthorizationRequestConflict',
+    );
+    await expect(
+      service.renew({
+        userId: ids.user,
+        leaseFamilyId: base.id,
+        data: {
+          requestId: randomUUID(),
+          executionId: base.executionId,
+          runtimeSessionId: base.runtimeSessionId,
+          currentLeaseId: base.currentLeaseId,
+          sequence: base.sequence,
+        },
+      }),
+    ).rejects.toThrow('Error.AuthorizationRequestConflict');
+    clock.mockResolvedValue(new Date(base.expiresAt.getTime() + 1000));
+    const renewal = await service.renew({
+      userId: ids.user,
+      leaseFamilyId: base.id,
+      data: {
+        requestId: randomUUID(),
+        executionId: base.executionId,
+        runtimeSessionId: fresh.runtimeSessionId,
+        currentLeaseId: first.leaseId,
+        sequence: 2,
+      },
+    });
+    expect(renewal.sequence).toBe(3);
+    expect(await prisma.executionLease.findUnique({ where: { id: base.id } })).toMatchObject({
+      runtimeSessionId: fresh.runtimeSessionId,
+      runtimeKeyThumbprint: fresh.runtimeKeyThumbprint,
+    });
+    await expect(service.reauthorize({ userId: ids.user, data: fresh })).rejects.toThrow(
+      'Error.AuthorizationRequestConflict',
+    );
+    const output = process.env.EXECUTION_REAUTHORIZATION_FIXTURE_OUTPUT;
+    if (output) {
+      const fixture = {
+        version: 1,
+        description:
+          'Synthetic Backend service/crypto/PostgreSQL reauthorization fixtures; no live Runtime J14 acceptance',
+        signingKeyId: 'postgres-test',
+        publicSigningKeySpkiPem: ed.publicKey.export({ type: 'spki', format: 'pem' }),
+        testKeys: {
+          oldRuntimePrivateKeyPkcs8Pem: rsa.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+          newRuntimePrivateKeyPkcs8Pem: freshRSA.privateKey.export({
+            type: 'pkcs8',
+            format: 'pem',
+          }),
+        },
+        initial: {
+          request: data,
+          claims: claims(initial.lease),
+          authorization: authorization(initial),
+        },
+        request: fresh,
+        claims: claims(first.lease),
+        authorization: authorization(first),
+        replayAuthorization: authorization(replay),
+        supersedingRenewal: { lease: renewal.lease, serverTime: renewal.serverTime },
+        cases: [
+          { id: 'fresh-replacement', expectedHttpStatus: 201 },
+          { id: 'identical-current-replay', expectedHttpStatus: 200 },
+          { id: 'old-session-binding', expected: 'BINDING_MISMATCH' },
+          { id: 'old-key-opening', expected: 'OPEN_FAILED' },
+          {
+            id: 'superseded-replay',
+            expectedHttpStatus: 409,
+            error: 'Error.AuthorizationRequestConflict',
+          },
+        ],
+      };
+      const bytes = Buffer.from(JSON.stringify(fixture, null, 2) + '\n');
+      mkdirSync(output, { recursive: true });
+      writeFileSync(join(output, 'protocol-vectors.json'), bytes);
+      writeFileSync(
+        join(output, 'manifest.json'),
+        JSON.stringify(
+          {
+            files: [
+              {
+                path: 'protocol-vectors.json',
+                sha256: createHash('sha256').update(bytes).digest('hex'),
+              },
+            ],
+          },
+          null,
+          2,
+        ) + '\n',
+      );
+    }
+  });
+
+  it('requires expiry, exact owned identity, same entitlement and both a fresh session and key', async () => {
+    const { clock, base, fresh } = await expiredExecution();
+    clock.mockResolvedValue(new Date(base.expiresAt.getTime() - 1));
+    await expect(service.reauthorize({ userId: ids.user, data: fresh })).rejects.toThrow(
+      'Error.AuthorizationRequestConflict',
+    );
+    clock.mockResolvedValue(base.expiresAt);
+    for (const invalid of [
+      { ...fresh, runtimeSessionId: base.runtimeSessionId },
+      {
+        ...fresh,
+        runtimePublicKey: der.toString('base64'),
+        runtimeKeyThumbprint: base.runtimeKeyThumbprint,
+      },
+      { ...fresh, previousLeaseFamilyId: randomUUID() },
+      { ...fresh, executionId: randomUUID() },
+    ])
+      await expect(service.reauthorize({ userId: ids.user, data: invalid })).rejects.toThrow(
+        'Error.AuthorizationRequestConflict',
+      );
+    await expect(service.reauthorize({ userId: randomUUID(), data: fresh })).rejects.toThrow(
+      'Error.AuthorizationRequestConflict',
+    );
+    allowed = false;
+    await expect(service.reauthorize({ userId: ids.user, data: fresh })).rejects.toThrow(
+      'Error.ExecutionAuthorizationDenied',
+    );
+    allowed = true;
+    releaseAllowed = false;
+    await expect(service.reauthorize({ userId: ids.user, data: fresh })).rejects.toThrow(
+      'Error.ProductPackageUnavailable',
+    );
+    releaseAllowed = true;
+    entitlementId = randomUUID();
+    await expect(service.reauthorize({ userId: ids.user, data: fresh })).rejects.toThrow(
+      'Error.ExecutionAuthorizationDenied',
+    );
+    entitlementId = ids.entitlement;
+    accessUntil = new Date(base.expiresAt.getTime() + 1000);
+    await expect(service.reauthorize({ userId: ids.user, data: fresh })).rejects.toThrow(
+      'Error.ExecutionAuthorizationExpired',
+    );
+    accessUntil = null;
+    expect(await prisma.executionLease.findUnique({ where: { id: base.id } })).toEqual(base);
+    await prisma.executionLease.update({ where: { id: base.id }, data: { sequence: 2147483647 } });
+    await expect(service.reauthorize({ userId: ids.user, data: fresh })).rejects.toThrow(
+      'Error.AuthorizationRequestConflict',
+    );
+    await prisma.executionLease.update({ where: { id: base.id }, data: { deletedAt: new Date() } });
+    await expect(service.reauthorize({ userId: ids.user, data: fresh })).rejects.toThrow(
+      'Error.AuthorizationRequestConflict',
+    );
+  });
+
+  it('publishes once for same-request and competing-request reauthorization races', async () => {
+    const { base, fresh } = await expiredExecution();
+    const same = await Promise.allSettled([
+      service.reauthorize({ userId: ids.user, data: fresh }),
+      service.reauthorize({ userId: ids.user, data: fresh }),
+    ]);
+    expect(same.some((result) => result.status === 'fulfilled')).toBe(true);
+    expect(await prisma.executionLease.findUnique({ where: { id: base.id } })).toMatchObject({
+      sequence: 2,
+    });
+    const other = await expiredExecution();
+    const competing = await Promise.allSettled([
+      service.reauthorize({ userId: ids.user, data: other.fresh }),
+      service.reauthorize({ userId: ids.user, data: { ...other.fresh, requestId: randomUUID() } }),
+    ]);
+    expect(competing.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(await prisma.executionLease.findUnique({ where: { id: other.base.id } })).toMatchObject({
+      sequence: 2,
+    });
+  });
+
+  it('rolls back a failed reauthorization receipt and recovers a lost commit acknowledgement', async () => {
+    const { base, fresh } = await expiredExecution();
+    vi.spyOn(repo, 'commit').mockResolvedValueOnce(false);
+    await expect(service.reauthorize({ userId: ids.user, data: fresh })).rejects.toThrow(
+      'Error.ExecutionAuthorizationUnavailable',
+    );
+    expect(await prisma.executionLease.findUnique({ where: { id: base.id } })).toEqual(base);
+    expect((await service.reauthorize({ userId: ids.user, data: fresh })).sequence).toBe(2);
+    const other = await expiredExecution();
+    const run = transactionService.runInTransaction.bind(transactionService);
+    let calls = 0;
+    vi.spyOn(transactionService, 'runInTransaction').mockImplementation(async (work) => {
+      const result = await run(work);
+      if (++calls === 2) throw new Error('synthetic lost acknowledgement');
+      return result;
+    });
+    await expect(service.reauthorize({ userId: ids.user, data: other.fresh })).rejects.toThrow(
+      'Error.ExecutionAuthorizationUnavailable',
+    );
+    expect(await repo.findReceipt(ids.user, other.fresh.requestId)).toMatchObject({
+      state: 'COMMITTED',
+    });
+    expect((await service.reauthorize({ userId: ids.user, data: other.fresh })).replayed).toBe(
+      true,
+    );
+    expect(await prisma.executionLease.findUnique({ where: { id: other.base.id } })).toMatchObject({
+      sequence: 2,
+    });
+  });
+
+  it('fences late reauthorization owners, key/access changes and stale candidates after crypto', async () => {
+    const first = await expiredExecution();
+    const withKey = keys.withKey.bind(keys);
+    const replacement = randomUUID();
+    vi.spyOn(keys, 'withKey').mockImplementationOnce(async (...args) => {
+      const result = await withKey(...args);
+      await prisma.executionAuthorizationRequest.updateMany({
+        where: { requestId: first.fresh.requestId },
+        data: { ownerToken: replacement },
+      });
+      return result;
+    });
+    await expect(service.reauthorize({ userId: ids.user, data: first.fresh })).rejects.toThrow(
+      'Error.ExecutionAuthorizationUnavailable',
+    );
+    expect(await repo.findReceipt(ids.user, first.fresh.requestId)).toMatchObject({
+      ownerToken: replacement,
+    });
+    expect(await prisma.executionLease.findUnique({ where: { id: first.base.id } })).toEqual(
+      first.base,
+    );
+    const second = await expiredExecution();
+    const sign = signer.sign.bind(signer);
+    vi.spyOn(signer, 'sign').mockImplementationOnce((claims, kid) => {
+      allowed = false;
+      return sign(claims, kid);
+    });
+    await expect(service.reauthorize({ userId: ids.user, data: second.fresh })).rejects.toThrow(
+      'Error.ExecutionAuthorizationDenied',
+    );
+    expect(await prisma.executionLease.findUnique({ where: { id: second.base.id } })).toEqual(
+      second.base,
+    );
+    allowed = true;
+    const third = await expiredExecution();
+    vi.spyOn(keys, 'withKey').mockImplementationOnce(async (...args) => {
+      const result = await withKey(...args);
+      await prisma.executionLease.update({
+        where: { id: third.base.id },
+        data: { currentLeaseId: randomUUID(), sequence: 2 },
+      });
+      return result;
+    });
+    await expect(service.reauthorize({ userId: ids.user, data: third.fresh })).rejects.toThrow(
+      'Error.AuthorizationRequestConflict',
+    );
+    const fourth = await expiredExecution();
+    vi.spyOn(keys, 'withKey').mockImplementationOnce(async (...args) => {
+      const result = await withKey(...args);
+      await prisma.$executeRaw`UPDATE "ProductRelease" SET "wrappedKey" = ${Buffer.alloc(48)} WHERE id = ${ids.release}::uuid`;
+      return result;
+    });
+    await expect(service.reauthorize({ userId: ids.user, data: fourth.fresh })).rejects.toThrow(
+      'Error.ExecutionAuthorizationUnavailable',
+    );
+    expect(await prisma.executionLease.findUnique({ where: { id: fourth.base.id } })).toEqual(
+      fourth.base,
+    );
   });
 });

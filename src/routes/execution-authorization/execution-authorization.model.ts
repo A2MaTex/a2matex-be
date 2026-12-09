@@ -32,6 +32,14 @@ export const InitialAuthorizationRequest = z
     previousLeaseFamilyId: z.null(),
   })
   .strict();
+export const ReauthorizationRequest = InitialAuthorizationRequest.extend({
+  purpose: z.literal(AuthorizationOperation.REAUTHORIZE),
+  previousLeaseFamilyId: AuthorizationId,
+});
+export const AuthorizationRequest = z.discriminatedUnion('purpose', [
+  InitialAuthorizationRequest,
+  ReauthorizationRequest,
+]);
 export const RenewalAuthorizationRequest = z
   .object({
     requestId: AuthorizationId,
@@ -95,6 +103,7 @@ export const RenewalAuthorizationOutput = ExecutionAuthorizationOutput.extend({
 });
 export type KeyEnvelopeType = z.infer<typeof KeyEnvelope>;
 export type InitialAuthorizationRequestType = z.infer<typeof InitialAuthorizationRequest>;
+export type ReauthorizationRequestType = z.infer<typeof ReauthorizationRequest>;
 export type RenewalAuthorizationRequestType = z.infer<typeof RenewalAuthorizationRequest>;
 export type LeaseClaims = z.infer<typeof ExecutionLeaseClaims>;
 export type LeaseGrant = Omit<

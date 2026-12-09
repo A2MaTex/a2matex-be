@@ -2,6 +2,8 @@ import { Body, Controller, Post } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { HttpAdapterHost, Reflector } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { cleanupOpenApiDoc } from 'nestjs-zod';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
@@ -66,6 +68,12 @@ const bundle = JSON.parse(
 const body = bundle.request;
 const endpoint = `${API_PREFIX_PATH}/execution-authorizations`;
 const issueInitial = vi.fn();
+const reauthorize = vi.fn();
+const reauthorization = {
+  ...body,
+  purpose: 'REAUTHORIZE',
+  previousLeaseFamilyId: bundle.claims.leaseFamilyId,
+};
 const records: Array<{ severity: string; [key: string]: unknown }> = [];
 let permission = true;
 let app: NestExpressApplication;
@@ -87,7 +95,7 @@ describe('Protected START HTTP delivery', () => {
     const module = await Test.createTestingModule({
       controllers: [ExecutionAuthorizationController, TransportProbe],
       providers: [
-        { provide: ExecutionAuthorizationService, useValue: { issueInitial } },
+        { provide: ExecutionAuthorizationService, useValue: { issueInitial, reauthorize } },
         AuthenticationGuard,
         AccessTokenGuard,
         TokenService,
@@ -155,6 +163,7 @@ describe('Protected START HTTP delivery', () => {
   beforeEach(() => {
     permission = true;
     issueInitial.mockReset().mockResolvedValue(result());
+    reauthorize.mockReset().mockResolvedValue(result());
     records.length = 0;
   });
 
@@ -177,6 +186,74 @@ describe('Protected START HTTP delivery', () => {
       });
     }
     expect(issueInitial).toHaveBeenCalledWith({ userId: bundle.claims.userId, data: body });
+  });
+  it('dispatches strict REAUTHORIZE through the same protected endpoint with 201/200 projection', async () => {
+    for (const replayed of [false, true]) {
+      reauthorize.mockResolvedValueOnce(result(replayed));
+      const res = await request(app.getHttpServer())
+        .post(endpoint)
+        .auth(token, { type: 'bearer' })
+        .send(reauthorization)
+        .expect(replayed ? 200 : 201);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.body).toEqual({
+        data: {
+          requestId: body.requestId,
+          executionId: body.executionId,
+          authorization: bundle.authorization,
+        },
+        statusCode: replayed ? 200 : 201,
+      });
+    }
+    expect(reauthorize).toHaveBeenCalledWith({
+      userId: bundle.claims.userId,
+      data: reauthorization,
+    });
+    expect(issueInitial).not.toHaveBeenCalled();
+    const doc = cleanupOpenApiDoc(SwaggerModule.createDocument(app, new DocumentBuilder().build()));
+    const schema = JSON.stringify(doc);
+    expect(schema).toContain('REAUTHORIZE');
+    expect(schema).toContain('START');
+    for (const invalid of [
+      { ...reauthorization, previousLeaseFamilyId: null },
+      { ...reauthorization, sequence: 2 },
+      { ...reauthorization, purpose: 'RENEW' },
+    ]) {
+      await request(app.getHttpServer())
+        .post(endpoint)
+        .auth(token, { type: 'bearer' })
+        .send(invalid)
+        .expect(422);
+    }
+    expect(reauthorize).toHaveBeenCalledTimes(2);
+  });
+  it('keeps REAUTHORIZE auth, permission and domain failures on the existing safe error path', async () => {
+    await request(app.getHttpServer()).post(endpoint).send(reauthorization).expect(401);
+    permission = false;
+    await request(app.getHttpServer())
+      .post(endpoint)
+      .auth(token, { type: 'bearer' })
+      .send(reauthorization)
+      .expect(403);
+    expect(reauthorize).not.toHaveBeenCalled();
+    permission = true;
+    for (const error of [
+      AuthorizationRequestConflictException,
+      ExecutionAuthorizationDeniedException,
+      ProductPackageUnavailableException,
+      ExecutionAuthorizationUnavailableException,
+    ]) {
+      reauthorize.mockRejectedValueOnce(error);
+      const res = await request(app.getHttpServer())
+        .post(endpoint)
+        .auth(token, { type: 'bearer' })
+        .send(reauthorization)
+        .expect(error.getStatus());
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.body.data).toBeUndefined();
+    }
+    expect(JSON.stringify(records)).not.toContain(bundle.authorization.lease);
+    expect(JSON.stringify(records)).not.toContain(bundle.authorization.keyEnvelope.encryptedKey);
   });
   it('keeps default authentication and route permissions before the issuer', async () => {
     await request(app.getHttpServer())

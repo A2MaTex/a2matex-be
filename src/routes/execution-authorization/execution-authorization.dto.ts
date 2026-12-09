@@ -1,6 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import {
-  InitialAuthorizationRequest,
+  AuthorizationRequest,
   ExecutionAuthorizationOutput,
   RenewalAuthorizationRequest,
   RenewalAuthorizationParams,
@@ -8,7 +8,9 @@ import {
   RenewalAuthorizationOutput,
 } from './execution-authorization.model.ts';
 
-export class ExecutionAuthorizationInputDTO extends createZodDto(InitialAuthorizationRequest) {}
+// TypeScript cannot extend a constructor whose result is a discriminated union.
+export const ExecutionAuthorizationInputDTO = createZodDto(AuthorizationRequest);
+export type ExecutionAuthorizationInputDTO = InstanceType<typeof ExecutionAuthorizationInputDTO>;
 export class ExecutionAuthorizationOutputDTO extends createZodDto(ExecutionAuthorizationOutput) {}
 export class RenewalAuthorizationInputDTO extends createZodDto(RenewalAuthorizationRequest) {}
 export class RenewalAuthorizationParamsDTO extends createZodDto(RenewalAuthorizationParams) {}

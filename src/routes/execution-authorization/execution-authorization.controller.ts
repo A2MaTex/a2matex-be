@@ -10,12 +10,15 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { json, type RequestHandler, type Response } from 'express';
 import { ZodResponse } from 'nestjs-zod';
 import CustomZodValidationPipe from '../../shared/pipes/custom-zod-validation.pipe.ts';
 import { ActiveUser } from '../../shared/decorators/active-user.decorator.ts';
-import { EXECUTION_AUTHORIZATION_BODY_MAX_BYTES } from '../../shared/constants/execution-authorization.constant.ts';
+import {
+  AuthorizationOperation,
+  EXECUTION_AUTHORIZATION_BODY_MAX_BYTES,
+} from '../../shared/constants/execution-authorization.constant.ts';
 import {
   ExecutionAuthorizationInputDTO,
   ExecutionAuthorizationOutputDTO,
@@ -52,18 +55,22 @@ export class ExecutionAuthorizationController {
   ) {}
 
   @Post()
+  @ApiBody({ type: ExecutionAuthorizationInputDTO })
   @ZodResponse({ status: HttpStatus.CREATED, type: ExecutionAuthorizationOutputDTO })
   @ApiOkResponse({
     type: ExecutionAuthorizationOutputDTO,
     description: 'Identical committed request replay',
   })
-  async start(
+  async authorize(
     @Body(new CustomZodValidationPipe(ExecutionAuthorizationInputDTO))
     body: ExecutionAuthorizationInputDTO,
     @ActiveUser('userId') userId: string,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const result = await this.service.issueInitial({ userId, data: body });
+    const result =
+      body.purpose === AuthorizationOperation.REAUTHORIZE
+        ? await this.service.reauthorize({ userId, data: body })
+        : await this.service.issueInitial({ userId, data: body });
     response.status(result.replayed ? HttpStatus.OK : HttpStatus.CREATED);
     return {
       requestId: result.requestId,

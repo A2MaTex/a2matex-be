@@ -18,6 +18,7 @@ import { ExecutionAuthorizationSigner } from '../execution-authorization.signer.
 import {
   ExecutionLeaseClaims,
   InitialAuthorizationRequest,
+  ReauthorizationRequest,
   KeyEnvelope,
   type LeaseClaims,
 } from '../execution-authorization.model.ts';
@@ -332,4 +333,70 @@ describe('Published J7 envelopes from actual Backend providers', () => {
     );
     key.fill(0);
   });
+});
+
+it('pins the Backend reauthorization handoff and verifies new-key opening, replay and supersession', () => {
+  const directory = new URL(
+    '../../../../test/fixtures/execution-authorization/reauthorization/',
+    import.meta.url,
+  );
+  const bytes = readFileSync(new URL('protocol-vectors.json', directory));
+  const manifest = JSON.parse(readFileSync(new URL('manifest.json', directory), 'utf8'));
+  expect(createHash('sha256').update(bytes).digest('hex')).toBe(manifest.files[0].sha256);
+  expect(manifest.files[0].sha256).toBe(
+    'c1ace776e63a36fe1d2ba58bebaec47610c36a7b1ffe04976f3ef07f384c7f7e',
+  );
+  const fixture = JSON.parse(bytes.toString());
+  const request = ReauthorizationRequest.parse(fixture.request);
+  const grants = [
+    fixture.initial.authorization,
+    fixture.authorization,
+    fixture.replayAuthorization,
+    fixture.supersedingRenewal,
+  ].map((authorization) => {
+    const [h, p, s] = authorization.lease.split('.');
+    expect(
+      verify(
+        null,
+        Buffer.from(`${h}.${p}`),
+        fixture.publicSigningKeySpkiPem,
+        Buffer.from(s, 'base64url'),
+      ),
+    ).toBe(true);
+    return ExecutionLeaseClaims.parse(JSON.parse(Buffer.from(p, 'base64url').toString()));
+  });
+  expect(grants[1]).toEqual(fixture.claims);
+  expect(grants[2]).toEqual(grants[1]);
+  expect(fixture.replayAuthorization.lease).toBe(fixture.authorization.lease);
+  expect(grants[1]).toMatchObject({
+    executionId: grants[0]!.executionId,
+    leaseFamilyId: grants[0]!.leaseFamilyId,
+    entitlementId: grants[0]!.entitlementId,
+    packageHash: grants[0]!.packageHash,
+    runtimeSessionId: request.runtimeSessionId,
+    runtimeKeyThumbprint: request.runtimeKeyThumbprint,
+    sequence: grants[0]!.sequence + 1,
+  });
+  expect(grants[1]!.runtimeSessionId).not.toBe(grants[0]!.runtimeSessionId);
+  expect(grants[1]!.runtimeKeyThumbprint).not.toBe(grants[0]!.runtimeKeyThumbprint);
+  expect(grants[1]!.issuedAt).toBe(grants[0]!.expiresAt);
+  expect(grants[3]!.sequence).toBe(grants[1]!.sequence + 1);
+  expect(grants[3]!.leaseId).not.toBe(grants[1]!.leaseId);
+  const content = open(
+    fixture.authorization.keyEnvelope.encryptedKey,
+    fixture.testKeys.newRuntimePrivateKeyPkcs8Pem,
+  );
+  const initial = open(
+    fixture.initial.authorization.keyEnvelope.encryptedKey,
+    fixture.testKeys.oldRuntimePrivateKeyPkcs8Pem,
+  );
+  expect(content).toEqual(initial);
+  expect(() =>
+    open(
+      fixture.authorization.keyEnvelope.encryptedKey,
+      fixture.testKeys.oldRuntimePrivateKeyPkcs8Pem,
+    ),
+  ).toThrow();
+  content.fill(0);
+  initial.fill(0);
 });

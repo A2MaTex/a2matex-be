@@ -5,7 +5,7 @@ import {
   Logger,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, type KeyObject } from 'node:crypto';
 import canonicalize from 'canonicalize';
 import envConfig from '../../shared/config.ts';
 import {
@@ -45,9 +45,11 @@ import {
 import {
   AuthorizationId,
   InitialAuthorizationRequest,
+  ReauthorizationRequest,
   RenewalAuthorizationRequest,
   type InitialAuthorizationRequestType,
   type InitialLeaseResult,
+  type ReauthorizationRequestType,
   type KeyEnvelopeType,
   type LeaseGrant,
   type RenewalAuthorizationRequestType,
@@ -70,6 +72,14 @@ type PackageBinding = Pick<
 type SessionBinding = PackageBinding &
   Pick<InitialAuthorizationRequestType, 'runtimeSessionId' | 'runtimeKeyThumbprint'>;
 type PreparedRenewal = Prepared & { base: LeaseRow };
+type PreparedReauthorization = PreparedRenewal & { releaseKey: ReleaseKey };
+type ReauthorizationOperation = {
+  userId: string;
+  request: ReauthorizationRequestType;
+  fingerprint: string;
+  owner: string;
+  stage: string;
+};
 type RenewalOperation = {
   userId: string;
   binding: SessionBinding;
@@ -168,28 +178,16 @@ export class ExecutionAuthorizationService {
       operation = 'sign_execution_lease';
       const lease = this.signer.sign(claimsForGrant(prepared.grant), prepared.grant.signingKeyId);
       operation = 'wrap_release_key';
-      const keyEnvelope = await this.keys.withKey<KeyEnvelopeType>(
-        prepared.grant.productReleaseId,
-        prepared.releaseKey.wrappedKey,
-        prepared.releaseKey.contentKeyNonce,
-        async (contentKey) => ({
-          releaseId: prepared.grant.productReleaseId,
-          algorithm: EXECUTION_KEY_ENVELOPE_ALGORITHM,
-          runtimeSessionId: prepared.grant.runtimeSessionId,
-          runtimeKeyThumbprint: prepared.grant.runtimeKeyThumbprint,
-          encryptedKey: this.signer.encryptContentKey(contentKey, runtimeKey),
-        }),
+      const keyEnvelope = await this.wrapReleaseKey(
+        prepared.grant,
+        prepared.releaseKey,
+        runtimeKey,
       );
       // Signing and key wrapping complete without holding any database transaction.
       operation = 'commit_authorization';
       const serverTime = await this.transactionService.runInTransaction(async () => {
         const access = await this.eligibility(input.userId, request);
-        if (
-          access.releaseKey.algorithm !== prepared.releaseKey.algorithm ||
-          !access.releaseKey.wrappedKey.equals(prepared.releaseKey.wrappedKey) ||
-          !access.releaseKey.contentKeyNonce.equals(prepared.releaseKey.contentKeyNonce)
-        )
-          throw ExecutionAuthorizationUnavailableException;
+        this.checkReleaseKey(prepared.releaseKey, access.releaseKey);
         const family = await this.repo.lockLease(request.executionId);
         const receipt = await this.repo.lockReceipt(input.userId, request.requestId);
         const now = await this.repo.now();
@@ -236,6 +234,221 @@ export class ExecutionAuthorizationService {
       };
     } catch (error) {
       throw await this.failure(error, { pending, owner, operation, requestId, started });
+    }
+  }
+
+  async reauthorize(input: { userId: string; data: unknown }): Promise<InitialLeaseResult> {
+    const started = performance.now();
+    const owner = randomUUID();
+    let pending: PreparedReauthorization | undefined;
+    let operation: ReauthorizationOperation | undefined;
+    try {
+      if (this.transactionContext.hasTransaction())
+        throw ExecutionAuthorizationUnavailableException;
+      this.signer.activeKeyId();
+      const parsed = ReauthorizationRequest.safeParse(input.data);
+      if (!parsed.success || !AuthorizationId.safeParse(input.userId).success)
+        throw new UnprocessableEntityException('Error.InvalidExecutionAuthorization');
+      const request = parsed.data;
+      const normalized = canonicalize(request)!;
+      if (Buffer.byteLength(normalized) > EXECUTION_AUTHORIZATION_BODY_MAX_BYTES)
+        throw new UnprocessableEntityException('Error.InvalidExecutionAuthorization');
+      operation = {
+        userId: input.userId,
+        request,
+        fingerprint: createHash('sha256').update(normalized).digest('hex'),
+        owner,
+        stage: 'validate_reauthorization_request',
+      };
+      const remembered = await this.repo.findReceipt(input.userId, request.requestId);
+      if (remembered)
+        this.matchReceipt(remembered, operation.fingerprint, AuthorizationOperation.REAUTHORIZE);
+      operation.stage = 'validate_reauthorization_key';
+      const runtimeKey = this.signer.validateRuntimeKey(request);
+      operation.stage = 'lookup_reauthorization_family';
+      const discovered = await this.repo.findOwnedLease(
+        input.userId,
+        request.previousLeaseFamilyId,
+      );
+      this.reauthorizationIdentity(discovered, input.userId, request);
+      operation.stage = 'reserve_reauthorization';
+      const prepared = await this.prepareReauthorization(operation);
+      if (!prepared.replayed) pending = prepared;
+      operation.stage = 'sign_reauthorization';
+      const lease = this.signer.sign(claimsForGrant(prepared.grant), prepared.grant.signingKeyId);
+      operation.stage = 'wrap_reauthorization_key';
+      const keyEnvelope = await this.wrapReleaseKey(
+        prepared.grant,
+        prepared.releaseKey,
+        runtimeKey,
+      );
+      operation.stage = 'commit_reauthorization';
+      const serverTime = await this.commitReauthorization(operation, prepared);
+      pending = undefined;
+      return {
+        requestId: request.requestId,
+        executionId: prepared.grant.executionId,
+        leaseFamilyId: prepared.grant.id,
+        leaseId: prepared.grant.currentLeaseId,
+        sequence: prepared.grant.sequence,
+        lease,
+        keyEnvelope,
+        serverTime,
+        replayed: prepared.replayed,
+      };
+    } catch (error) {
+      throw await this.failure(error, {
+        pending,
+        owner,
+        operation: operation?.stage ?? 'validate_reauthorization_request',
+        requestId: operation?.request.requestId,
+        executionId: operation?.request.executionId,
+        leaseFamilyId: operation?.request.previousLeaseFamilyId,
+        sequence: pending?.base.sequence,
+        started,
+      });
+    }
+  }
+
+  private prepareReauthorization(
+    operation: ReauthorizationOperation,
+  ): Promise<PreparedReauthorization> {
+    const { userId, request, fingerprint, owner } = operation;
+    return this.transactionService.runInTransaction(async () => {
+      const access = await this.eligibility(userId, request);
+      const family = await this.repo.lockLease(request.executionId);
+      this.reauthorizationIdentity(family, userId, request);
+      if (family.entitlementId !== access.entitlementId)
+        throw ExecutionAuthorizationDeniedException;
+      const { receipt, now, inserted } = await this.reserveReceipt({
+        userId,
+        requestId: request.requestId,
+        fingerprint,
+        owner,
+        operation: AuthorizationOperation.REAUTHORIZE,
+      });
+      // Successful replay already rotated the session and made the grant active.
+      if (receipt.state === AuthorizationRequestState.COMMITTED) {
+        this.replay(receipt, family, userId, request, access, now);
+        return {
+          grant: family,
+          base: family,
+          receiptId: receipt.id,
+          replayed: true,
+          releaseKey: access.releaseKey,
+        };
+      }
+      operation.stage = 'validate_reauthorization_base';
+      this.reauthorizationBase(family, operation, now);
+      if (
+        !inserted &&
+        (!receipt.reservedUntil ||
+          receipt.reservedUntil > now ||
+          !(await this.repo.reclaim(receipt, owner, now)))
+      )
+        throw ExecutionAuthorizationUnavailableException;
+      const grant: LeaseGrant = {
+        ...family,
+        currentLeaseId: randomUUID(),
+        sequence: family.sequence + 1,
+        runtimeSessionId: request.runtimeSessionId,
+        runtimeKeyThumbprint: request.runtimeKeyThumbprint,
+        signingKeyId: this.signer.activeKeyId(),
+        ...this.grantTime(access, now),
+      };
+      this.renewalTimes(family, grant);
+      return {
+        grant,
+        base: family,
+        receiptId: receipt.id,
+        replayed: false,
+        releaseKey: access.releaseKey,
+      };
+    });
+  }
+
+  private commitReauthorization(
+    operation: ReauthorizationOperation,
+    prepared: PreparedReauthorization,
+  ): Promise<string> {
+    const { userId, request, fingerprint, owner } = operation;
+    return this.transactionService.runInTransaction(async () => {
+      const access = await this.eligibility(userId, request);
+      this.checkReleaseKey(prepared.releaseKey, access.releaseKey);
+      const family = await this.repo.lockLease(request.executionId);
+      this.reauthorizationIdentity(family, userId, request);
+      if (
+        family.entitlementId !== access.entitlementId ||
+        prepared.grant.entitlementId !== access.entitlementId
+      )
+        throw ExecutionAuthorizationDeniedException;
+      const receipt = await this.repo.lockReceipt(userId, request.requestId);
+      const now = await this.repo.now();
+      this.matchReceipt(receipt, fingerprint, AuthorizationOperation.REAUTHORIZE);
+      if (prepared.replayed) {
+        this.replay(receipt, family, userId, request, access, now);
+        if (
+          canonicalize(claimsForGrant(family)) !== canonicalize(claimsForGrant(prepared.grant)) ||
+          family.signingKeyId !== prepared.grant.signingKeyId
+        )
+          throw AuthorizationRequestConflictException;
+      } else {
+        this.reauthorizationBase(family, operation, now);
+        if (
+          receipt.state !== AuthorizationRequestState.RESERVED ||
+          receipt.ownerToken !== owner ||
+          !receipt.reservedUntil ||
+          receipt.reservedUntil <= now
+        )
+          throw ExecutionAuthorizationUnavailableException;
+        this.checkTime(prepared.grant, access, now, true);
+        this.renewalTimes(family, prepared.grant);
+        if (!(await this.repo.advanceFamily(prepared.base, prepared.grant, now)))
+          throw AuthorizationRequestConflictException;
+        if (!(await this.repo.commit({ receiptId: receipt.id, owner, grant: prepared.grant, now })))
+          throw ExecutionAuthorizationUnavailableException;
+      }
+      return now.toISOString();
+    });
+  }
+
+  private reauthorizationIdentity(
+    family: LeaseRow | null,
+    userId: string,
+    request: ReauthorizationRequestType,
+  ): asserts family is LeaseRow {
+    if (
+      !family ||
+      family.deletedAt ||
+      family.id !== request.previousLeaseFamilyId ||
+      family.executionId !== request.executionId ||
+      family.userId !== userId ||
+      family.productId !== request.productId ||
+      family.productReleaseId !== request.releaseId ||
+      family.packageHash !== request.packageHash
+    )
+      throw AuthorizationRequestConflictException;
+  }
+
+  private reauthorizationBase(
+    family: LeaseRow,
+    operation: ReauthorizationOperation,
+    now: Date,
+  ): void {
+    if (family.expiresAt > now) {
+      operation.stage = 'reauthorization_base_not_expired';
+      throw AuthorizationRequestConflictException;
+    }
+    if (family.sequence >= EXECUTION_LEASE_MAX_SEQUENCE) {
+      operation.stage = 'reauthorization_sequence_exhausted';
+      throw AuthorizationRequestConflictException;
+    }
+    if (
+      family.runtimeSessionId === operation.request.runtimeSessionId ||
+      family.runtimeKeyThumbprint === operation.request.runtimeKeyThumbprint
+    ) {
+      operation.stage = 'reauthorization_binding_reused';
+      throw AuthorizationRequestConflictException;
     }
   }
 
@@ -499,7 +712,7 @@ export class ExecutionAuthorizationService {
         ? error
         : ExecutionAuthorizationUnavailableException;
     const binding = context.leaseFamilyId
-      ? ` executionId=${context.executionId} leaseFamilyId=${context.leaseFamilyId} baseSequence=${context.sequence}`
+      ? ` executionId=${context.executionId} leaseFamilyId=${context.leaseFamilyId} baseSequence=${context.sequence ?? 'unknown'}`
       : '';
     this.logger.error(
       `Execution authorization failed operation=${context.operation} requestId=${context.requestId ?? 'invalid'}${binding} reason=${mapped.message} durationMs=${Math.round(performance.now() - context.started)}`,
@@ -509,7 +722,7 @@ export class ExecutionAuthorizationService {
 
   private async eligibility(
     userId: string,
-    request: InitialAuthorizationRequestType,
+    request: PackageBinding,
   ): Promise<Access & { releaseKey: ReleaseKey }> {
     const { release, ...access } = await this.resourceEligibility(userId, request);
     if (
@@ -528,6 +741,34 @@ export class ExecutionAuthorizationService {
         algorithm: release.algorithm,
       },
     };
+  }
+
+  private wrapReleaseKey(
+    grant: LeaseGrant,
+    releaseKey: ReleaseKey,
+    runtimeKey: KeyObject,
+  ): Promise<KeyEnvelopeType> {
+    return this.keys.withKey(
+      grant.productReleaseId,
+      releaseKey.wrappedKey,
+      releaseKey.contentKeyNonce,
+      async (contentKey) => ({
+        releaseId: grant.productReleaseId,
+        algorithm: EXECUTION_KEY_ENVELOPE_ALGORITHM,
+        runtimeSessionId: grant.runtimeSessionId,
+        runtimeKeyThumbprint: grant.runtimeKeyThumbprint,
+        encryptedKey: this.signer.encryptContentKey(contentKey, runtimeKey),
+      }),
+    );
+  }
+
+  private checkReleaseKey(expected: ReleaseKey, actual: ReleaseKey): void {
+    if (
+      actual.algorithm !== expected.algorithm ||
+      !actual.wrappedKey.equals(expected.wrappedKey) ||
+      !actual.contentKeyNonce.equals(expected.contentKeyNonce)
+    )
+      throw ExecutionAuthorizationUnavailableException;
   }
 
   private async resourceEligibility(userId: string, request: PackageBinding) {
