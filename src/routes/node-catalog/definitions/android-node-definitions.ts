@@ -12,10 +12,21 @@ import {
   NodeCapability,
   NodeCategory,
   NodeOutputPort,
+  ANDROID_FIND_ELEMENT_MIN_RUNTIME_VERSION,
+  ANDROID_FIND_ELEMENT_TYPE,
+  DEFAULT_ANDROID_FIND_ELEMENT_TIMEOUT_MS,
+  FIND_ELEMENT_OPERAND_PATHS,
+  FindElementBooleanAttribute,
+  FindElementDirection,
+  FindElementMatchPolicy,
+  FindElementOperator,
+  FindElementRelation,
+  FindElementStringAttribute,
+  FindElementTargetKind,
+  NODE_FIELD_NAME_MAX_LENGTH,
 } from '../node-catalog.constant.ts';
 import type { NodeDefinitionType } from '../node-definition.model.ts';
 import { WorkflowBindingKind } from '../../../shared/constants/workflow-validation.constant.ts';
-
 const EMPTY_OBJECT_SCHEMA: NodeDefinitionType['configSchema'] = {
   type: 'object',
   properties: {},
@@ -32,9 +43,6 @@ const DEVICE_CONTROL_CAPABILITY: NodeDefinitionType['capabilities'] = [
 ];
 const ALL_BINDING_KINDS: NodeDefinitionType['editorHints']['bindingKinds'] =
   Object.values(WorkflowBindingKind);
-const LITERAL_BINDING_KIND: NodeDefinitionType['editorHints']['bindingKinds'] = [
-  WorkflowBindingKind.LITERAL,
-];
 
 const PIXEL_COORDINATE_FIELD = {
   type: 'integer',
@@ -64,6 +72,112 @@ const HOLD_DURATION_FIELD = {
   type: 'integer',
   minimum: 1,
 } as const;
+
+// Catalog metadata follows the same explicit object/array vocabulary as Switch.
+// Runtime selector values and cross-field rules are validated by the Find model.
+const FIND_ELEMENT_PREDICATE_FIELD = {
+  type: 'object',
+  properties: {
+    attribute: {
+      type: 'string',
+      enum: [
+        ...Object.values(FindElementStringAttribute),
+        ...Object.values(FindElementBooleanAttribute),
+      ],
+    },
+    operator: { type: 'string', enum: Object.values(FindElementOperator) },
+    inputKey: {
+      type: 'string',
+      maxLength: NODE_FIELD_NAME_MAX_LENGTH,
+      pattern: '^[a-z][a-zA-Z0-9_]*$',
+    },
+  },
+  required: ['attribute', 'operator', 'inputKey'],
+  additionalProperties: false,
+};
+const FIND_ELEMENT_QUERY_FIELD = {
+  type: 'object',
+  properties: {
+    steps: {
+      type: 'array',
+      minimumItems: 1,
+      items: {
+        type: 'object',
+        properties: {
+          relation: { type: 'string', enum: Object.values(FindElementRelation) },
+          predicates: {
+            type: 'array',
+            minimumItems: 1,
+            items: FIND_ELEMENT_PREDICATE_FIELD,
+          },
+        },
+        required: ['relation', 'predicates'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['steps'],
+  additionalProperties: false,
+};
+const FIND_ELEMENT_CONFIG_SCHEMA: NodeDefinitionType['configSchema'] = {
+  type: 'object',
+  properties: {
+    container: FIND_ELEMENT_QUERY_FIELD,
+    item: FIND_ELEMENT_QUERY_FIELD,
+    conditions: {
+      type: 'array',
+      minimumItems: 1,
+      items: FIND_ELEMENT_QUERY_FIELD,
+    },
+    target: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: Object.values(FindElementTargetKind) },
+        query: FIND_ELEMENT_QUERY_FIELD,
+      },
+      required: ['kind'],
+      additionalProperties: false,
+    },
+    matchPolicy: { type: 'string', enum: Object.values(FindElementMatchPolicy) },
+    search: {
+      type: 'object',
+      properties: {
+        direction: { type: 'string', enum: Object.values(FindElementDirection) },
+        maxScrolls: { type: 'integer', minimum: 0 },
+        searchTimeoutMs: { type: 'integer', minimum: 1 },
+        distancePercent: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+        },
+        durationMs: SWIPE_DURATION_FIELD,
+        settleMs: { type: 'integer', minimum: 0 },
+        gestureArea: {
+          type: 'object',
+          properties: {
+            startXPercent: PERCENT_COORDINATE_FIELD,
+            startYPercent: PERCENT_COORDINATE_FIELD,
+            endXPercent: PERCENT_COORDINATE_FIELD,
+            endYPercent: PERCENT_COORDINATE_FIELD,
+          },
+          required: ['startXPercent', 'startYPercent', 'endXPercent', 'endYPercent'],
+          additionalProperties: false,
+        },
+      },
+      required: [
+        'direction',
+        'maxScrolls',
+        'searchTimeoutMs',
+        'distancePercent',
+        'durationMs',
+        'settleMs',
+      ],
+      additionalProperties: false,
+    },
+  },
+  required: ['container', 'item', 'conditions', 'target', 'matchPolicy', 'search'],
+  additionalProperties: false,
+};
 
 type TargetingContract = NonNullable<NodeDefinitionType['editorHints']['targeting']>;
 type TargetingModeDefinition = TargetingContract['modes'][number];
@@ -204,7 +318,7 @@ export const ANDROID_NODE_DEFINITIONS: NodeDefinitionType[] = [
     outputSchema: EMPTY_OBJECT_SCHEMA,
     outputPorts: SUCCESS_AND_ERROR_PORTS,
     editorHints: {
-      bindingKinds: LITERAL_BINDING_KIND,
+      bindingKinds: ALL_BINDING_KINDS,
       targeting: POINT_TARGETING,
     },
     capabilities: DEVICE_CONTROL_CAPABILITY,
@@ -222,7 +336,7 @@ export const ANDROID_NODE_DEFINITIONS: NodeDefinitionType[] = [
     outputSchema: EMPTY_OBJECT_SCHEMA,
     outputPorts: SUCCESS_AND_ERROR_PORTS,
     editorHints: {
-      bindingKinds: LITERAL_BINDING_KIND,
+      bindingKinds: ALL_BINDING_KINDS,
       targeting: SWIPE_TARGETING,
     },
     capabilities: DEVICE_CONTROL_CAPABILITY,
@@ -329,7 +443,7 @@ export const ANDROID_NODE_DEFINITIONS: NodeDefinitionType[] = [
     },
     outputPorts: SUCCESS_AND_ERROR_PORTS,
     editorHints: {
-      bindingKinds: LITERAL_BINDING_KIND,
+      bindingKinds: ALL_BINDING_KINDS,
       targeting: SCREENSHOT_TARGETING,
     },
     capabilities: [NodeCapability.ANDROID_SCREEN_CAPTURE],
@@ -347,7 +461,7 @@ export const ANDROID_NODE_DEFINITIONS: NodeDefinitionType[] = [
     outputSchema: EMPTY_OBJECT_SCHEMA,
     outputPorts: SUCCESS_AND_ERROR_PORTS,
     editorHints: {
-      bindingKinds: LITERAL_BINDING_KIND,
+      bindingKinds: ALL_BINDING_KINDS,
       targeting: LONG_PRESS_TARGETING,
     },
     capabilities: DEVICE_CONTROL_CAPABILITY,
@@ -400,6 +514,44 @@ export const ANDROID_NODE_DEFINITIONS: NodeDefinitionType[] = [
       properties: { exists: { type: 'boolean' } },
       required: ['exists'],
       additionalProperties: false,
+    },
+    outputPorts: SUCCESS_AND_ERROR_PORTS,
+    editorHints: { bindingKinds: ALL_BINDING_KINDS },
+    capabilities: DEVICE_CONTROL_CAPABILITY,
+  },
+  {
+    type: ANDROID_FIND_ELEMENT_TYPE,
+    name: 'Find Element',
+    description:
+      'Find one visible target inside a matching Android list item, optionally scrolling the selected container.',
+    category: NodeCategory.ANDROID,
+    runtimeHandler: ANDROID_FIND_ELEMENT_TYPE,
+    minimumRuntimeVersion: ANDROID_FIND_ELEMENT_MIN_RUNTIME_VERSION,
+    defaultTimeoutMs: DEFAULT_ANDROID_FIND_ELEMENT_TIMEOUT_MS,
+    configSchema: FIND_ELEMENT_CONFIG_SCHEMA,
+    inputSchema: {
+      ...EMPTY_OBJECT_SCHEMA,
+      dynamicInputs: {
+        selectorOperand: {
+          bindingKeyFrom: [...FIND_ELEMENT_OPERAND_PATHS],
+          valueTypeFrom: 'predicate.attribute',
+          bindingKinds: ALL_BINDING_KINDS,
+        },
+      },
+    },
+    outputSchema: {
+      ...EMPTY_OBJECT_SCHEMA,
+      properties: {
+        x: PIXEL_COORDINATE_FIELD,
+        y: PIXEL_COORDINATE_FIELD,
+        left: PIXEL_COORDINATE_FIELD,
+        top: PIXEL_COORDINATE_FIELD,
+        right: PIXEL_COORDINATE_FIELD,
+        bottom: PIXEL_COORDINATE_FIELD,
+        text: { type: 'string' },
+        contentDescription: { type: 'string' },
+      },
+      required: ['x', 'y', 'left', 'top', 'right', 'bottom', 'text', 'contentDescription'],
     },
     outputPorts: SUCCESS_AND_ERROR_PORTS,
     editorHints: { bindingKinds: ALL_BINDING_KINDS },
