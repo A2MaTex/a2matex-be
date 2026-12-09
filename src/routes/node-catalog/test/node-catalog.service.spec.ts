@@ -107,3 +107,25 @@ describe('NodeCatalogService', () => {
     expect(first.catalogHash).toBe(second.catalogHash);
   });
 });
+
+describe('Find Element catalog compatibility', () => {
+  it('excludes it from 0.3.0 without changing the filtered hash', async () => {
+    const definitions = BASIC_NODE_DEFINITIONS.map((node) =>
+      storedDefinition(node.type, node.minimumRuntimeVersion),
+    );
+    const getActiveCatalog = vi.fn().mockResolvedValue(definitions);
+    const service = new NodeCatalogService({ getActiveCatalog } as unknown as NodeCatalogRepo);
+    const old = await service.getCatalog({ runtimeVersion: '0.3.0' });
+    const next = await service.getCatalog({ runtimeVersion: '0.4.0' });
+    expect(old.nodes.some(({ type }) => type === 'android.find_element')).toBe(false);
+    expect(next.nodes.find(({ type }) => type === 'android.find_element')).toBeDefined();
+    expect(GetNodeCatalogOutput.safeParse(next).success).toBe(true);
+    expect(next.catalogHash).not.toBe(old.catalogHash);
+    getActiveCatalog.mockResolvedValue(
+      definitions.filter(({ type }) => type !== 'android.find_element'),
+    );
+    expect((await service.getCatalog({ runtimeVersion: '0.3.0' })).catalogHash).toBe(
+      old.catalogHash,
+    );
+  });
+});

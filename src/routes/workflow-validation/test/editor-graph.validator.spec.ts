@@ -1,3 +1,10 @@
+import type { Prisma } from '../../../generated/prisma/client.ts';
+import { FindElementConfigContract } from '../../node-catalog/find-element.model.ts';
+import { sha256Hex } from '../../node-catalog/node-catalog.util.ts';
+import {
+  prepareWorkflowRevisionSourceSnapshot,
+  finalizeWorkflowRevisionContentHash,
+} from '../../workflow-revision/workflow-revision.util.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ANDROID_NODE_DEFINITIONS } from '../../node-catalog/definitions/android-node-definitions.ts';
@@ -503,7 +510,13 @@ describe('targeting parity', () => {
     expect(buildValidationOutput({ errors })).toEqual({
       status: paths.length ? 'INVALID' : 'VALID',
       errors: paths.map((segments) => {
-        const code = segments[0] === 'config' ? 'NODE_CONFIG_INVALID' : 'NODE_BINDINGS_INVALID';
+        const code =
+          segments[0] === 'config'
+            ? 'NODE_CONFIG_INVALID'
+            : segments.length === 2 &&
+                (bindings as Record<string, { kind?: string }>)[segments[1]]?.kind === 'NODE_OUTPUT'
+              ? 'NODE_VALUE_BINDING_INVALID'
+              : 'NODE_BINDINGS_INVALID';
         return {
           code,
           message: WORKFLOW_VALIDATION_DIAGNOSTIC_MESSAGES[code],
@@ -525,7 +538,12 @@ describe('targeting parity', () => {
           inputs: Object.fromEntries(
             Object.entries(bindings).map(([field, binding]) => [
               field,
-              { source: 'LITERAL', value: (binding as { value: number }).value },
+              Object.fromEntries(
+                Object.entries(binding as Record<string, unknown>).map(([key, value]) => [
+                  key === 'kind' ? 'source' : key,
+                  value,
+                ]),
+              ),
             ]),
           ),
         });
@@ -1040,5 +1058,295 @@ describe('validateEditorGraph', () => {
         path: ['nodes', 1, 'bindings', 'value'],
       }),
     );
+  });
+});
+
+const findElementParity = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'find-element-parity.json'), 'utf8'),
+) as {
+  inputSchema: unknown;
+  graphs: Record<string, EditorGraphType>;
+  runtimeIr: Record<string, RuntimeIrType>;
+  cases: Array<{
+    id: string;
+    graph: string;
+    patches?: Array<{ path: Array<string | number>; value?: unknown; remove?: boolean }>;
+    expectedDiagnostics?: Array<{ code: string; path: Array<string | number> }>;
+  }>;
+};
+
+function patchFindExample(
+  value: object,
+  edits: NonNullable<(typeof findElementParity)['cases'][number]['patches']>,
+) {
+  for (const edit of edits) {
+    let parent = value as Record<string | number, unknown>;
+    for (const key of edit.path.slice(0, -1)) parent = parent[key] as typeof parent;
+    const key = edit.path.at(-1)!;
+    if (edit.remove) delete parent[key];
+    else parent[key] = structuredClone(edit.value);
+  }
+}
+
+describe('Find Element compiler and binding acceptance', () => {
+  const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);
+  it.each(findElementParity.cases)('$id', (fixture) => {
+    const graph = structuredClone(findElementParity.graphs[fixture.graph]);
+    patchFindExample(graph, fixture.patches ?? []);
+    const result = compiler.compileWorkflow(
+      graph,
+      findElementParity.inputSchema,
+      BASIC_NODE_DEFINITIONS,
+    );
+    if (fixture.expectedDiagnostics) {
+      expect(result.success).toBe(false);
+      expect(result.validation.errors.map(({ code, path }) => ({ code, path }))).toEqual(
+        fixture.expectedDiagnostics,
+      );
+      return;
+    }
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    const expected = structuredClone(findElementParity.runtimeIr[fixture.graph]);
+    const changes = (fixture.patches ?? []).map((edit) => ({
+      ...edit,
+      path: edit.path.map((key) => (key === 'bindings' ? 'inputs' : key)),
+      value:
+        typeof edit.value === 'object' && edit.value !== null && 'kind' in edit.value
+          ? Object.fromEntries(
+              Object.entries(edit.value).map(([key, value]) => [
+                key === 'kind' ? 'source' : key,
+                value,
+              ]),
+            )
+          : edit.value,
+    }));
+    patchFindExample(expected, changes);
+    expect(result.runtimeIr).toEqual(expected);
+  });
+
+  it('preserves valid Unicode without a Find-specific string quota', () => {
+    const graph = structuredClone(findElementParity.graphs.base);
+    for (const [value, valid] of [
+      ['ế'.repeat(1365) + 'a', true],
+      ['ế'.repeat(5000), true],
+      ['\ud800', false],
+    ] as const) {
+      graph.nodes[1].bindings.title = { kind: 'LITERAL', value };
+      const result = compiler.compileWorkflow(
+        graph,
+        findElementParity.inputSchema,
+        BASIC_NODE_DEFINITIONS,
+      );
+      expect(result.success).toBe(valid);
+      if (result.success)
+        expect(result.runtimeIr.nodes[1].inputs.title).toEqual({ source: 'LITERAL', value });
+      else
+        expect(result.validation.errors.map(({ code }) => code)).toEqual([
+          'NODE_VALUE_BINDING_INVALID',
+        ]);
+    }
+  });
+
+  it('checks boolean operands, optional inputs and required producer output types', () => {
+    const graph = structuredClone(findElementParity.graphs.base);
+    const config = FindElementConfigContract.parse(graph.nodes[1].config);
+    config.conditions[0].steps[0].predicates[0].attribute = 'enabled';
+    config.conditions[0].steps[0].predicates[0].operator = 'EQ';
+    graph.nodes[1].config = config;
+    graph.nodes[1].bindings.title = { kind: 'LITERAL', value: true };
+    expect(
+      compiler.compileWorkflow(graph, findElementParity.inputSchema, BASIC_NODE_DEFINITIONS)
+        .success,
+    ).toBe(true);
+    graph.nodes[1].bindings.title = { kind: 'WORKFLOW_INPUT', inputName: 'productTitle' };
+    expect(
+      compiler.compileWorkflow(graph, findElementParity.inputSchema, BASIC_NODE_DEFINITIONS)
+        .success,
+    ).toBe(false);
+    const optional = { ...(findElementParity.inputSchema as object), required: [] };
+    const ordinary = structuredClone(findElementParity.graphs.base);
+    expect(compiler.compileWorkflow(ordinary, optional, BASIC_NODE_DEFINITIONS).success).toBe(
+      false,
+    );
+    const wrongOutput = structuredClone(findElementParity.graphs.producer);
+    wrongOutput.nodes[1].type = 'android.check_element';
+    wrongOutput.nodes[2].bindings.title = {
+      kind: 'NODE_OUTPUT',
+      nodeId: 'producer',
+      field: 'exists',
+    };
+    expect(
+      compiler.compileWorkflow(wrongOutput, findElementParity.inputSchema, BASIC_NODE_DEFINITIONS)
+        .success,
+    ).toBe(false);
+  });
+
+  it('rejects a later producer and accepts Find coordinates for targeting', () => {
+    const graph = structuredClone(findElementParity.graphs.producer);
+    graph.nodes[1].bindings = { selector_id: { kind: 'LITERAL', value: 'com.example:id/title' } };
+    graph.nodes[2].bindings.title = { kind: 'NODE_OUTPUT', nodeId: 'producer', field: 'text' };
+    graph.edges = [
+      { id: 'a', sourceNodeId: 'start', sourcePort: 'success', targetNodeId: 'find' },
+      { id: 'b', sourceNodeId: 'find', sourcePort: 'success', targetNodeId: 'producer' },
+      { id: 'c', sourceNodeId: 'producer', sourcePort: 'success', targetNodeId: 'end' },
+    ];
+    const later = compiler.compileWorkflow(
+      graph,
+      findElementParity.inputSchema,
+      BASIC_NODE_DEFINITIONS,
+    );
+    expect(later.success).toBe(false);
+    expect(later.validation.errors.map(({ code }) => code)).toEqual(['NODE_VALUE_BINDING_INVALID']);
+    const dynamic = structuredClone(findElementParity.graphs.base);
+    dynamic.nodes.splice(2, 0, {
+      id: 'tap',
+      type: 'android.tap',
+      config: { targetMode: 'ABSOLUTE_PIXELS' },
+      bindings: {
+        x: { kind: 'NODE_OUTPUT', nodeId: 'find', field: 'x' },
+        y: { kind: 'NODE_OUTPUT', nodeId: 'find', field: 'y' },
+      },
+      errorPolicy: 'STOP',
+      editor: {},
+    });
+    dynamic.edges[1].targetNodeId = 'tap';
+    dynamic.edges.push({
+      id: 'e3',
+      sourceNodeId: 'tap',
+      sourcePort: 'success',
+      targetNodeId: 'end',
+    });
+    const result = compiler.compileWorkflow(
+      dynamic,
+      findElementParity.inputSchema,
+      BASIC_NODE_DEFINITIONS,
+    );
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.runtimeIr.minimumRuntimeVersion).toBe('0.4.0');
+  });
+
+  it('preserves selectors and common settings through frozen compilation and hashing', () => {
+    const graph = structuredClone(findElementParity.graphs.base);
+    Object.assign(graph.nodes[1], {
+      postDelayMs: 25,
+      messages: { success: 'Đã tìm thấy' },
+      retryPolicy: { maxAttempts: 1, delayMs: 10 },
+    });
+    const definitions = structuredClone(BASIC_NODE_DEFINITIONS);
+    const findDefinition = definitions.find(({ type }) => type === 'android.find_element')!;
+    findDefinition.defaultTimeoutMs = 60000;
+    findDefinition.configSchema.properties.container.description = 'Choose the list container';
+    const snapshot = prepareWorkflowRevisionSourceSnapshot({
+      draft: {
+        version: 1,
+        editorGraph: graph,
+        inputSchema: findElementParity.inputSchema as Prisma.JsonObject,
+        validationSummary: {},
+        contentHash: 'a'.repeat(64),
+      },
+      definitions: definitions.map(({ capabilities, ...definition }) => ({
+        ...definition,
+        contentHash: sha256Hex(definition),
+        NodeDefinitionCapability: capabilities.map((code) => ({ Capability: { code } })),
+      })),
+    });
+    const frozen = JSON.parse(JSON.stringify(snapshot)) as typeof snapshot;
+    const entries = frozen.nodeDefinitionManifest.definitions as Prisma.JsonObject[];
+    const compilerDefinitions = entries.map(
+      ({ capabilityCodes, contentHash: _hash, ...definition }) => ({
+        ...definition,
+        capabilities: capabilityCodes,
+      }),
+    );
+    const current = compiler.compileWorkflow(graph, findElementParity.inputSchema, definitions);
+    const result = compiler.compileWorkflow(
+      frozen.editorGraph,
+      frozen.inputSchema,
+      compilerDefinitions,
+    );
+    expect(current.success).toBe(true);
+    expect(result.success).toBe(true);
+    if (!current.success || !result.success) return;
+    expect(result.runtimeIr).toEqual(current.runtimeIr);
+    const hash = finalizeWorkflowRevisionContentHash({
+      source: frozen,
+      runtimeIr: result.runtimeIr,
+    });
+    definitions.find(({ type }) => type === 'android.find_element')!.description =
+      'Changed mutable catalog';
+    expect(
+      finalizeWorkflowRevisionContentHash({ source: frozen, runtimeIr: result.runtimeIr }),
+    ).toBe(hash);
+    expect(
+      compiler.compileWorkflow(frozen.editorGraph, frozen.inputSchema, compilerDefinitions),
+    ).toEqual(result);
+    expect(result.runtimeIr.nodes[1]).toMatchObject({
+      timeoutMs: 60000,
+      postDelayMs: 25,
+      messages: { success: 'Đã tìm thấy' },
+      retryPolicy: { maxAttempts: 1, delayMs: 10 },
+    });
+  });
+});
+
+describe('T26 dynamic targeting parity', () => {
+  const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);
+  const vectors = JSON.parse(
+    fs.readFileSync(
+      path.join(import.meta.dirname, 'fixtures', 'dynamic-targeting-parity.json'),
+      'utf8',
+    ),
+  ) as Array<{
+    name: string;
+    editorGraph: EditorGraphType;
+    inputSchema: unknown;
+    expectedDiagnostics: Array<{ code: string; path: (string | number)[] }>;
+    runtimeIr?: RuntimeIrType;
+  }>;
+
+  it.each(vectors)('$name', ({ editorGraph, inputSchema, expectedDiagnostics, runtimeIr }) => {
+    const result = compiler.compileWorkflow(editorGraph, inputSchema, BASIC_NODE_DEFINITIONS);
+    expect(result.validation.errors.map(({ code, path }) => ({ code, path }))).toEqual(
+      expectedDiagnostics,
+    );
+    expect(result.success).toBe(expectedDiagnostics.length === 0);
+    if (result.success) expect(result.runtimeIr).toEqual(runtimeIr);
+  });
+
+  it('preserves dynamic targeting through frozen revisions without lowering a higher definition floor', () => {
+    const vector = vectors.find(({ name }) => name === 'android.tap/ABSOLUTE_PIXELS/NODE_OUTPUT')!;
+    const source = prepareWorkflowRevisionSourceSnapshot({
+      draft: {
+        version: 1,
+        editorGraph: vector.editorGraph,
+        inputSchema: vector.inputSchema as Prisma.JsonObject,
+        validationSummary: {},
+        contentHash: 'a'.repeat(64),
+      },
+      definitions: BASIC_NODE_DEFINITIONS.map(({ capabilities, ...definition }) => ({
+        ...definition,
+        contentHash: sha256Hex(definition),
+        NodeDefinitionCapability: capabilities.map((code) => ({ Capability: { code } })),
+      })),
+    });
+    const frozen = JSON.parse(JSON.stringify(source)) as typeof source;
+    const definitions = (frozen.nodeDefinitionManifest.definitions as Prisma.JsonObject[]).map(
+      ({ capabilityCodes, contentHash: _hash, ...definition }) => ({
+        ...definition,
+        capabilities: capabilityCodes,
+      }),
+    );
+    const result = compiler.compileWorkflow(frozen.editorGraph, frozen.inputSchema, definitions);
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.runtimeIr).toEqual(vector.runtimeIr);
+    const higher = BASIC_NODE_DEFINITIONS.map((definition) =>
+      definition.type === 'android.tap'
+        ? { ...definition, minimumRuntimeVersion: '1.0.0' }
+        : definition,
+    );
+    const upgraded = compiler.compileWorkflow(vector.editorGraph, vector.inputSchema, higher);
+    expect(upgraded.success).toBe(true);
+    if (upgraded.success) expect(upgraded.runtimeIr.minimumRuntimeVersion).toBe('1.0.0');
   });
 });

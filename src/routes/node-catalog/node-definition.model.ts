@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import {
+  ANDROID_FIND_ELEMENT_TYPE,
+  ANDROID_FIND_ELEMENT_MIN_RUNTIME_VERSION,
+  FIND_ELEMENT_OPERAND_PATHS,
   MAX_NODE_TIMEOUT_MS,
   NODE_CAPABILITY_CODE_MAX_LENGTH,
   NODE_CAPABILITY_CODE_PATTERN,
@@ -16,6 +19,7 @@ import {
   STRICT_SEMANTIC_VERSION_PATTERN,
 } from './node-catalog.constant.ts';
 import { WorkflowBindingKind } from '../../shared/constants/workflow-validation.constant.ts';
+import { isRuntimeVersionCompatible } from './node-catalog.util.ts';
 
 const NodeFieldSchema = z.record(z.string(), z.json());
 const TARGET_BINDING_FIELD_NAME_PATTERN = /^[a-z][a-zA-Z0-9_]*$/;
@@ -118,6 +122,60 @@ const WorkflowBindingKindContract = z.enum([
   WorkflowBindingKind.FLOW_VARIABLE,
   WorkflowBindingKind.GLOBAL_VARIABLE,
 ]);
+
+export const FindElementDynamicInputsContract = z.strictObject({
+  selectorOperand: z.strictObject({
+    bindingKeyFrom: z.tuple([
+      z.literal(FIND_ELEMENT_OPERAND_PATHS[0]),
+      z.literal(FIND_ELEMENT_OPERAND_PATHS[1]),
+      z.literal(FIND_ELEMENT_OPERAND_PATHS[2]),
+      z.literal(FIND_ELEMENT_OPERAND_PATHS[3]),
+    ]),
+    valueTypeFrom: z.literal('predicate.attribute'),
+    bindingKinds: z
+      .array(WorkflowBindingKindContract)
+      .length(Object.values(WorkflowBindingKind).length)
+      .refine((kinds) => new Set(kinds).size === kinds.length),
+  }),
+});
+
+// Both definition entry points require the understood operand contract. Labels,
+// annotations and valid timeout changes do not alter selector interpretation.
+export function validateFindElementDefinition(
+  definition: {
+    type: string;
+    inputSchema?: { dynamicInputs?: unknown };
+    editorHints: { bindingKinds?: string[]; targeting?: unknown };
+  },
+  ctx: z.RefinementCtx,
+) {
+  if (definition.type !== ANDROID_FIND_ELEMENT_TYPE) return;
+  if (!FindElementDynamicInputsContract.safeParse(definition.inputSchema?.dynamicInputs).success) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'Find Element must publish its selector operand contract',
+      path: ['inputSchema', 'dynamicInputs'],
+    });
+  }
+  const kinds = definition.editorHints.bindingKinds ?? [];
+  if (
+    kinds.length !== Object.values(WorkflowBindingKind).length ||
+    !Object.values(WorkflowBindingKind).every((kind) => kinds.includes(kind))
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'Find Element must support its scalar binding kinds',
+      path: ['editorHints', 'bindingKinds'],
+    });
+  }
+  if (definition.editorHints.targeting !== undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'Find Element does not use action targeting modes',
+      path: ['editorHints', 'targeting'],
+    });
+  }
+}
 
 export const SetVariableBindingKindsContract = z
   .object({
@@ -225,6 +283,28 @@ export const NodeDefinitionContract = z
   })
   .strict()
   .superRefine((definition, ctx) => {
+    if (definition.type === ANDROID_FIND_ELEMENT_TYPE) {
+      validateFindElementDefinition(definition, ctx);
+      if (definition.runtimeHandler !== ANDROID_FIND_ELEMENT_TYPE) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Find Element requires its supported handler',
+          path: ['runtimeHandler'],
+        });
+      }
+      if (
+        !isRuntimeVersionCompatible(
+          definition.minimumRuntimeVersion,
+          ANDROID_FIND_ELEMENT_MIN_RUNTIME_VERSION,
+        )
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Find Element requires its supported Runtime version',
+          path: ['minimumRuntimeVersion'],
+        });
+      }
+    }
     if (definition.type === 'flow.set_variable') {
       const result = SetVariableBindingKindsContract.safeParse(
         definition.inputSchema.properties.value?.bindingKinds,

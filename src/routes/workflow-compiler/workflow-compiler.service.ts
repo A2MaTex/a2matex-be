@@ -27,6 +27,8 @@ import {
 } from '../workflow-validation/validator/editor-graph.validator.ts';
 import {
   RUNTIME_IR_FORMAT_VERSION,
+  RUNTIME_IR_DYNAMIC_TARGETING_MINIMUM_VERSION,
+  DYNAMIC_TARGETING_NODE_TYPES,
   RUNTIME_IR_CONTROLLED_LOOP_MINIMUM_VERSION,
   RUNTIME_IR_POST_DELAY_MINIMUM_VERSION,
   RUNTIME_IR_PUBLISHER_MESSAGES_MINIMUM_VERSION,
@@ -264,7 +266,7 @@ export class WorkflowCompilerService {
       definitions.map(({ type, minimumRuntimeVersion }) => [type, minimumRuntimeVersion]),
     );
     return graph.nodes.reduce(
-      (highest, { type, postDelayMs, messages }) => {
+      (highest, { type, bindings, postDelayMs, messages }) => {
         const candidate = versions.get(type);
         if (!candidate)
           throw new Error('Validated workflow references an unavailable node version');
@@ -280,6 +282,15 @@ export class WorkflowCompilerService {
           this.compareVersions(required, RUNTIME_IR_PUBLISHER_MESSAGES_MINIMUM_VERSION) < 0
         ) {
           required = RUNTIME_IR_PUBLISHER_MESSAGES_MINIMUM_VERSION;
+        }
+        if (
+          DYNAMIC_TARGETING_NODE_TYPES.has(type) &&
+          Object.values(bindings).some(
+            (binding) => EditorGraphBinding.parse(binding).kind !== WorkflowBindingKind.LITERAL,
+          ) &&
+          this.compareVersions(required, RUNTIME_IR_DYNAMIC_TARGETING_MINIMUM_VERSION) < 0
+        ) {
+          required = RUNTIME_IR_DYNAMIC_TARGETING_MINIMUM_VERSION;
         }
         return this.compareVersions(required, highest) > 0 ? required : highest;
       },

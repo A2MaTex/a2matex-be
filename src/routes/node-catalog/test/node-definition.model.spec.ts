@@ -1,3 +1,5 @@
+import { FindElementConfigContract } from '../find-element.model.ts';
+import { WorkflowNodeDefinition } from '../../workflow-validation/workflow-validation.model.ts';
 import { readFileSync } from 'node:fs';
 import { BASIC_NODE_DEFINITIONS } from '../definitions/basic-node-definitions.ts';
 import {
@@ -11,6 +13,7 @@ import {
 import {
   NodeDefinitionCatalogContract,
   NodeDefinitionContract,
+  FindElementDynamicInputsContract,
   NodeInputObjectSchema,
   NodeObjectSchema,
 } from '../node-definition.model.ts';
@@ -43,11 +46,11 @@ describe('NodeDefinitionContract', () => {
     }
   });
 
-  it('validates all 18 predefined authoring nodes', () => {
+  it('validates all 19 predefined authoring nodes', () => {
     const result = NodeDefinitionCatalogContract.parse(BASIC_NODE_DEFINITIONS);
 
-    expect(result).toHaveLength(18);
-    expect(new Set(result.map(({ type }) => type)).size).toBe(18);
+    expect(result).toHaveLength(19);
+    expect(new Set(result.map(({ type }) => type)).size).toBe(19);
   });
 
   it('publishes the exact Read Text and combined Check Element contracts', () => {
@@ -171,7 +174,9 @@ describe('NodeDefinitionContract', () => {
     );
 
     expect(definitions.get('flow.start')?.editorHints.bindingKinds).toBeUndefined();
-    expect(definitions.get('android.tap')?.editorHints.bindingKinds).toEqual(['LITERAL']);
+    expect(definitions.get('android.tap')?.editorHints.bindingKinds).toEqual(
+      definitions.get('android.input_text')?.editorHints.bindingKinds,
+    );
     expect(definitions.get('android.input_text')?.editorHints.bindingKinds).toEqual([
       'LITERAL',
       'WORKFLOW_INPUT',
@@ -302,3 +307,184 @@ describe('NodeDefinitionContract', () => {
     expect(NodeDefinitionContract.safeParse(setVariable).success).toBe(false);
   });
 });
+
+describe('Find Element structured contract', () => {
+  const definition = BASIC_NODE_DEFINITIONS.find(({ type }) => type === 'android.find_element')!;
+  const fixture = JSON.parse(
+    readFileSync(
+      new URL('../../workflow-validation/test/fixtures/find-element-parity.json', import.meta.url),
+      'utf8',
+    ),
+  );
+  const config = () =>
+    FindElementConfigContract.parse(structuredClone(fixture.graphs.base.nodes[1].config));
+
+  it('checks the executable descriptor while allowing metadata and valid timeout changes', () => {
+    expect(definition).toMatchObject({
+      minimumRuntimeVersion: '0.4.0',
+      defaultTimeoutMs: 330000,
+      outputPorts: { ports: ['success', 'error'] },
+      capabilities: ['android.device.control'],
+    });
+    expect(definition.editorHints).not.toHaveProperty('targeting');
+    expect(definition.configSchema.properties.conditions).toMatchObject({
+      minimumItems: 1,
+    });
+    expect(definition.configSchema.properties.conditions).not.toHaveProperty('maximumItems');
+    expect(
+      FindElementDynamicInputsContract.safeParse(definition.inputSchema.dynamicInputs).success,
+    ).toBe(true);
+    for (const field of ['configSchema', 'inputSchema', 'outputSchema', 'editorHints'] as const) {
+      const broken = { ...structuredClone(definition), [field]: {} };
+      expect(NodeDefinitionContract.safeParse(broken).success).toBe(false);
+      expect(WorkflowNodeDefinition.safeParse(brokenValidationDefinition(broken)).success).toBe(
+        false,
+      );
+    }
+    const revised = structuredClone(definition);
+    revised.defaultTimeoutMs = 60000;
+    revised.configSchema.properties.container.description = 'Choose the list container';
+    revised.editorHints.bindingKinds!.reverse();
+    expect(NodeDefinitionContract.safeParse(revised).success).toBe(true);
+    expect(WorkflowNodeDefinition.safeParse(brokenValidationDefinition(revised)).success).toBe(
+      true,
+    );
+    const badDescriptor = structuredClone(definition);
+    badDescriptor.inputSchema.dynamicInputs = { selectorOperand: { valueTypeFrom: 'unsupported' } };
+    expect(NodeDefinitionContract.safeParse(badDescriptor).success).toBe(false);
+    expect(
+      WorkflowNodeDefinition.safeParse(brokenValidationDefinition(badDescriptor)).success,
+    ).toBe(false);
+    const broken = structuredClone(definition);
+    broken.minimumRuntimeVersion = '0.3.0';
+    expect(NodeDefinitionContract.safeParse(broken).success).toBe(false);
+  });
+
+  const mutations: Array<[string, (value: ReturnType<typeof config>) => void]> = [
+    [
+      'empty steps',
+      (c) => {
+        c.item.steps = [];
+      },
+    ],
+    [
+      'empty predicates',
+      (c) => {
+        c.item.steps[0].predicates = [];
+      },
+    ],
+    [
+      'empty conditions',
+      (c) => {
+        c.conditions = [];
+      },
+    ],
+    [
+      'SELF container',
+      (c) => {
+        c.container.steps[0].relation = 'SELF';
+      },
+    ],
+    [
+      'late SELF condition',
+      (c) => {
+        c.conditions[0].steps.push({
+          relation: 'SELF',
+          predicates: [{ attribute: 'text', operator: 'EQ', inputKey: 'late' }],
+        });
+      },
+    ],
+    [
+      'missing query target',
+      (c) => {
+        c.target = { kind: 'QUERY' };
+      },
+    ],
+    [
+      'query on SELF target',
+      (c) => {
+        c.target.query = structuredClone(c.conditions[0]);
+      },
+    ],
+    [
+      'invalid area',
+      (c) => {
+        c.search.gestureArea = {
+          startXPercent: 0,
+          endXPercent: 100,
+          startYPercent: 70,
+          endYPercent: 60,
+        };
+      },
+    ],
+    [
+      'negative scroll count',
+      (c) => {
+        c.search.maxScrolls = -1;
+      },
+    ],
+    [
+      'zero search duration',
+      (c) => {
+        c.search.searchTimeoutMs = 0;
+      },
+    ],
+    [
+      'fractional scrolls',
+      (c) => {
+        c.search.maxScrolls = 1.5;
+      },
+    ],
+    [
+      'invalid input key',
+      (c) => {
+        c.item.steps[0].predicates[0].inputKey = 'bad.key';
+      },
+    ],
+  ];
+  it.each(mutations)('rejects %s', (_name, mutate) => {
+    const value = config();
+    mutate(value);
+    expect(FindElementConfigContract.safeParse(value).success).toBe(false);
+  });
+
+  it('accepts publisher-authored selectors and search settings beyond the removed quotas', () => {
+    const value = config();
+    value.conditions = Array.from({ length: 9 }, (_, condition) => ({
+      steps: Array.from({ length: 5 }, (_, step) => ({
+        relation: 'DESCENDANT' as const,
+        predicates: Array.from({ length: 8 }, (_, index) => ({
+          attribute: 'text' as const,
+          operator: 'EQ' as const,
+          inputKey: `operand${condition}_${step}_${index}`.padEnd(100, 'x'),
+        })),
+      })),
+    }));
+    value.search.maxScrolls = 1000;
+    value.search.searchTimeoutMs = 600000;
+    value.search.settleMs = 60000;
+    expect(Buffer.byteLength(JSON.stringify(value))).toBeGreaterThan(32768);
+    for (const distance of [1, 100]) {
+      value.search.distancePercent = distance;
+      expect(FindElementConfigContract.safeParse(value).success).toBe(true);
+    }
+  });
+
+  it('allows condition SELF, zero scroll and ordered container-relative area', () => {
+    const value = config();
+    value.conditions[0].steps[0].relation = 'SELF';
+    value.search.maxScrolls = 0;
+    value.search.gestureArea = {
+      startXPercent: 0,
+      startYPercent: 0,
+      endXPercent: 100,
+      endYPercent: 100,
+    };
+    expect(FindElementConfigContract.safeParse(value).success).toBe(true);
+  });
+});
+
+function brokenValidationDefinition(value: (typeof BASIC_NODE_DEFINITIONS)[number]) {
+  const { type, configSchema, inputSchema, outputSchema, outputPorts, editorHints } = value;
+  return { type, configSchema, inputSchema, outputSchema, outputPorts, editorHints };
+}

@@ -64,11 +64,10 @@ function validateTargetBindings(
       return;
     }
 
-    if (
-      typeof value.kind !== 'string' ||
-      !definition.editorHints.bindingKinds?.some((kind) => kind === value.kind) ||
-      value.kind !== WorkflowBindingKind.LITERAL
-    ) {
+    // References are checked by the shared source/type validator. Keep the
+    // established targeting diagnostics for literal values and field shape.
+    if (value.kind !== WorkflowBindingKind.LITERAL) return;
+    if (!definition.editorHints.bindingKinds?.includes(WorkflowBindingKind.LITERAL)) {
       diagnostics.push(bindingDiagnostic(node, nodeIndex, field, 'kind'));
     }
     if (!Object.hasOwn(value, 'value') || !isNodeFieldValueValid(value.value, fieldSchema)) {
@@ -97,6 +96,8 @@ function validateScreenshotRegion(
     if (
       isJsonObject(startBinding) &&
       isJsonObject(endBinding) &&
+      startBinding.kind === WorkflowBindingKind.LITERAL &&
+      endBinding.kind === WorkflowBindingKind.LITERAL &&
       typeof startBinding.value === 'number' &&
       typeof endBinding.value === 'number' &&
       startBinding.value >= endBinding.value

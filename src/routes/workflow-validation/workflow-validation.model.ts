@@ -9,6 +9,7 @@ import {
   NodeDefinitionContract,
   NodeInputObjectSchema,
   NodeObjectSchema,
+  validateFindElementDefinition,
 } from '../node-catalog/node-definition.model.ts';
 import {
   EDITOR_GRAPH_IDENTIFIER_MAX_LENGTH,
@@ -137,7 +138,8 @@ export const WorkflowNodeDefinition = z
     outputPorts: NodeDefinitionContract.shape.outputPorts,
     editorHints: NodeDefinitionContract.shape.editorHints,
   })
-  .strict();
+  .strict()
+  .superRefine(validateFindElementDefinition);
 
 const WorkflowValidationDiagnosticPathSegment = z.union([
   z.string(),

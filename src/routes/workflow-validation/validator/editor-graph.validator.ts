@@ -17,7 +17,12 @@ import type {
 import { validateNodeTargeting } from './node-targeting.validator.ts';
 import { validateNodeBindings } from './node-binding.validator.ts';
 import { SWITCH_TYPE, validateSwitches } from './switch.validator.ts';
-import { NodeErrorPolicy, NodeOutputPort } from '../../node-catalog/node-catalog.constant.ts';
+import {
+  ANDROID_FIND_ELEMENT_TYPE,
+  NodeErrorPolicy,
+  NodeOutputPort,
+} from '../../node-catalog/node-catalog.constant.ts';
+import { validateFindElementConfig } from './find-element.validator.ts';
 
 type IndexedEdge = EditorGraphType['edges'][number] & { index: number };
 
@@ -362,6 +367,7 @@ export function validateEditorGraphCatalog(
   // The service loaded all distinct requested types in one query. A missing map entry therefore
   // means that the type is unknown, disabled, or deleted in the current catalog snapshot.
   const definitionByType = new Map(definitions.map((definition) => [definition.type, definition]));
+  const findInputs = new Map<string, NonNullable<WorkflowNodeDefinitionType['inputSchema']>>();
 
   // Catalog pass 1 - validate the node type first. Config cannot be interpreted safely when its
   // system-owned definition is unavailable, so that node stops here instead of emitting guesses.
@@ -379,7 +385,11 @@ export function validateEditorGraphCatalog(
       );
       return;
     }
-    if (node.type !== SWITCH_TYPE) {
+    if (node.type === ANDROID_FIND_ELEMENT_TYPE) {
+      const checked = validateFindElementConfig(node, index);
+      errors.push(...checked.diagnostics);
+      if (checked.inputs) findInputs.set(node.id, checked.inputs);
+    } else if (node.type !== SWITCH_TYPE) {
       errors.push(...validateNodeTargeting(node, index, definition));
     }
     if (
@@ -458,6 +468,6 @@ export function validateEditorGraphCatalog(
 
   return errors.concat(
     validateSwitches(graph, definitionByType.has(SWITCH_TYPE)).diagnostics,
-    validateNodeBindings(graph, definitionByType, workflowInputSchema),
+    validateNodeBindings(graph, definitionByType, workflowInputSchema, findInputs),
   );
 }

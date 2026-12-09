@@ -14,7 +14,11 @@ import {
   SetVariableBindingKindsContract,
   SwitchDynamicInputsContract,
 } from '../../node-catalog/node-definition.model.ts';
-import { SwitchOperator } from '../../node-catalog/node-catalog.constant.ts';
+import {
+  ANDROID_FIND_ELEMENT_TYPE,
+  SwitchOperator,
+} from '../../node-catalog/node-catalog.constant.ts';
+import { isFindElementOperandValid } from '../../node-catalog/find-element.model.ts';
 
 type InputSchema = NonNullable<WorkflowNodeDefinitionType['inputSchema']>;
 type WorkflowBindingKindValue = (typeof WorkflowBindingKind)[keyof typeof WorkflowBindingKind];
@@ -35,6 +39,7 @@ export function validateNodeBindings(
   graph: EditorGraphType,
   definitions: Map<string, WorkflowNodeDefinitionType>,
   workflowInputSchema?: InputSchema,
+  findInputs: ReadonlyMap<string, InputSchema> = new Map(),
 ): WorkflowValidationDiagnosticType[] {
   const diagnostics: WorkflowValidationDiagnosticType[] = [];
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -65,7 +70,16 @@ export function validateNodeBindings(
 
   graph.nodes.forEach((node, index) => {
     const definition = definitions.get(node.type);
-    if (!definition || definition.editorHints?.targeting) return;
+    if (!definition) return;
+    const targeting = definition.editorHints?.targeting;
+    const mode = targeting?.modes.find(({ mode }) => mode === node.config.targetMode);
+    if (targeting && !mode) return;
+    const isFind = node.type === ANDROID_FIND_ELEMENT_TYPE;
+    const inputSchema =
+      mode?.bindingSchema ?? (isFind ? findInputs.get(node.id) : definition.inputSchema);
+    // Invalid structured config was diagnosed in the catalog pass. Do not
+    // reinterpret its predicate keys or emit dependent binding errors.
+    if (isFind && !inputSchema) return;
     const isSet = node.type === 'flow.set_variable';
     const isWait = node.type === 'flow.wait_variable';
     const isSwitch = node.type === SWITCH_TYPE;
@@ -93,8 +107,8 @@ export function validateNodeBindings(
       });
     };
     if (isSet && !Object.hasOwn(node.bindings, 'value')) report('value');
-    if (!isSet && !isWait && !isSwitch) {
-      for (const field of definition.inputSchema?.required ?? []) {
+    if (!isSet && !isWait && !isSwitch && !targeting) {
+      for (const field of inputSchema?.required ?? []) {
         if (!Object.hasOwn(node.bindings, field)) report(field);
       }
     }
@@ -108,9 +122,19 @@ export function validateNodeBindings(
         continue;
       }
       const parsed = EditorGraphBinding.safeParse(raw);
-      const input = Object.hasOwn(definition.inputSchema?.properties ?? {}, field)
-        ? definition.inputSchema?.properties[field]
+      const input = Object.hasOwn(inputSchema?.properties ?? {}, field)
+        ? inputSchema?.properties[field]
         : undefined;
+      // The mode pass already owns missing/extra fields and literal errors.
+      if (
+        targeting &&
+        (!input ||
+          raw === null ||
+          typeof raw !== 'object' ||
+          Array.isArray(raw) ||
+          raw.kind === WorkflowBindingKind.LITERAL)
+      )
+        continue;
       const allowedBindingKinds = isSet
         ? declaredBindingKinds(input)
         : isSwitch
@@ -134,6 +158,7 @@ export function validateNodeBindings(
         if (!isSet && !isSwitch && input && !isNodeFieldValueValid(parsed.data.value, input)) {
           report(field);
         }
+        if (isFind && !isFindElementOperandValid(parsed.data.value)) report(field);
         if (isSwitch) {
           types.set(field, typeof parsed.data.value);
         }
@@ -143,7 +168,7 @@ export function validateNodeBindings(
         if (!workflowInputSchema) continue;
         const workflowInput = workflowInputSchema.properties[parsed.data.inputName];
         const requiredInput = workflowInputSchema.required.includes(parsed.data.inputName);
-        const requiredDestination = definition.inputSchema?.required.includes(field) ?? false;
+        const requiredDestination = inputSchema?.required.includes(field) ?? false;
         if (
           !workflowInput ||
           (!isSet && !isSwitch && input?.type !== workflowInput.type) ||
