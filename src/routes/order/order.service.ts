@@ -3,6 +3,7 @@ import { EntitlementStatus } from '../../shared/constants/entitlement.constant.t
 import { ORDER_OFFER_SNAPSHOT_SCHEMA_VERSION } from '../../shared/constants/order.constant.ts';
 import { ProductOfferType } from '../../shared/constants/product-offer.constant.ts';
 import { ProductStatus } from '../../shared/constants/product.constant.ts';
+import { UserWalletKind } from '../../shared/constants/wallet.constant.ts';
 import { Transactional } from '../../shared/decorators/transactional.decorator.ts';
 import { ProductLockRepository } from '../../shared/repositories/product-lock.repo.ts';
 import { TransactionService } from '../../shared/services/transaction.service.ts';
@@ -239,35 +240,42 @@ export class OrderService {
       }
     }
 
-    if (profile.balance < offer.priceAmount) {
+    // TỔNG hai ví, không phải riêng ví mua hàng (spec 014 FR-008): ví bán hàng cũng tiêu
+    // được, chỉ là tiêu sau.
+    if (profile.balance + profile.earningBalance < offer.priceAmount) {
       throw InsufficientBalanceException;
     }
 
     // The Profile row is already locked and the balance already compared, so a guard that
     // still matches no row means the invariant is broken, not that the customer is short.
-    const customerBalanceAfter = await this.orderRepo.debitBalance({
+    const customerAfter = await this.orderRepo.debitTwoWallets({
       customerId,
       amount: offer.priceAmount,
     });
-    if (customerBalanceAfter === null) {
+    if (customerAfter === null) {
       this.logger.error(
         `Order debit matched no Profile row customerId=${customerId} amount=${offer.priceAmount}`,
       );
       throw new Error('Order balance debit affected no row');
     }
 
+    // Hiệu giữa số dư TRƯỚC (đọc lúc khoá dòng) và SAU cho biết mỗi ví đã góp bao nhiêu.
+    // Một trong hai thường bằng 0 — đó là ca ví mua hàng đủ tiền, ca hay gặp nhất.
+    const paidFromMain = profile.balance - customerAfter.balance;
+    const paidFromEarning = profile.earningBalance - customerAfter.earningBalance;
+
     // After the balance check and the debit, never before: a purchase that fails because
     // the customer is short must not have touched the Publisher's wallet first.
-    let publisherBalanceAfter: bigint | null = null;
+    let publisherEarningAfter: bigint | null = null;
     if (publisherAmount > 0n) {
       // The row was locked above under a stricter predicate, so a guard that still
       // matches nothing means the invariant is broken, not that the Publisher is
       // missing. Same shape as the debit guard above.
-      publisherBalanceAfter = await this.orderRepo.creditPublisherBalance({
+      publisherEarningAfter = await this.orderRepo.creditPublisherBalance({
         publisherUserId: product.publisherUserId,
         amount: publisherAmount,
       });
-      if (publisherBalanceAfter === null) {
+      if (publisherEarningAfter === null) {
         this.logger.error(
           `Order publisher credit affected no row publisherUserId=${product.publisherUserId} amount=${publisherAmount}`,
         );
@@ -300,18 +308,29 @@ export class OrderService {
     // only exists once the row is written. Everything here runs inside the same
     // transaction as the balance changes above, so the ledger and the balances either
     // both land or neither does.
+    // Hai lời gọi, mỗi ví một bút toán. Chân nào bằng 0 thì recordPurchase bỏ qua, nên đơn
+    // chỉ chạm một ví sinh ĐÚNG MỘT dòng (FR-011) và gói 0 đồng không sinh dòng nào —
+    // không dòng rỗng nào đụng tới CHECK (amount > 0).
     await this.walletService.recordPurchase({
       userId: customerId,
+      userWallet: UserWalletKind.MAIN,
       orderId,
-      amount: offer.priceAmount,
-      balanceAfter: customerBalanceAfter,
+      amount: paidFromMain,
+      balanceAfter: customerAfter.balance,
     });
-    if (publisherBalanceAfter !== null) {
+    await this.walletService.recordPurchase({
+      userId: customerId,
+      userWallet: UserWalletKind.EARNING,
+      orderId,
+      amount: paidFromEarning,
+      balanceAfter: customerAfter.earningBalance,
+    });
+    if (publisherEarningAfter !== null) {
       await this.walletService.recordEarning({
         userId: product.publisherUserId,
         orderId,
         amount: publisherAmount,
-        balanceAfter: publisherBalanceAfter,
+        balanceAfter: publisherEarningAfter,
       });
     }
     // The Marketplace's cut, credited here rather than beside the Publisher credit above:

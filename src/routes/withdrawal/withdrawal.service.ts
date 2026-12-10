@@ -157,14 +157,16 @@ export class WithdrawalService {
 
     // Điều kiện nằm trong chính câu lệnh. Đã giữ khoá Profile nên không khớp dòng nào ở
     // đây chỉ có thể là thiếu tiền.
-    const balanceAfter = await this.walletRepo.tryDebitUserBalance({
+    // VÍ BÁN HÀNG, không phải ví mua hàng (spec 014 FR-015). Người chỉ có tiền nạp sẽ luôn
+    // rơi vào nhánh này ở MỌI số tiền — đó chính là cánh cửa spec 014 đóng lại.
+    const earningBalanceAfter = await this.walletRepo.tryDebitUserEarningBalance({
       userId: publisherUserId,
       amount: claim.amount,
     });
-    if (balanceAfter === null) {
+    if (earningBalanceAfter === null) {
       this.logger.warn(
-        `Withdrawal rejected: insufficient balance publisherUserId=${publisherUserId} ` +
-          `amount=${claim.amount} balance=${profile.balance}`,
+        `Withdrawal rejected: insufficient earning balance publisherUserId=${publisherUserId} ` +
+          `amount=${claim.amount} earningBalance=${profile.earningBalance} balance=${profile.balance}`,
       );
       throw WithdrawalInsufficientBalanceException;
     }
@@ -183,15 +185,15 @@ export class WithdrawalService {
       userId: publisherUserId,
       withdrawalRequestId: row.id,
       amount: claim.amount,
-      balanceAfter,
+      balanceAfter: earningBalanceAfter,
     });
 
     this.logger.log(
       `Withdrawal created withdrawalId=${row.id} publisherUserId=${publisherUserId} ` +
-        `amount=${claim.amount} balanceAfter=${balanceAfter}`,
+        `amount=${claim.amount} earningBalanceAfter=${earningBalanceAfter}`,
     );
 
-    return { ...this.toOutput(row), balanceAfter };
+    return { ...this.toOutput(row), earningBalanceAfter };
   }
 
   // ---- Huỷ đơn (US3) ----
@@ -230,11 +232,13 @@ export class WithdrawalService {
       throw WithdrawalNotPendingException;
     }
 
-    const balanceAfter = await this.walletRepo.creditUserBalance({
+    // Hoàn về VÍ BÁN HÀNG — đúng chỗ đã trừ (spec 014 FR-018). Hoàn vào ví mua hàng sẽ
+    // biến một khoản rút được thành khoản không rút được, tức là mất tiền của họ.
+    const earningBalanceAfter = await this.walletRepo.creditUserEarningBalance({
       userId: publisherUserId,
       amount: cancelled.amount,
     });
-    if (balanceAfter === null) {
+    if (earningBalanceAfter === null) {
       // Hồ sơ đã khoá ở trên, nên không khớp dòng nào là bất biến vỡ.
       this.logger.error(
         `Withdrawal refund matched no Profile row publisherUserId=${publisherUserId} ` +
@@ -247,15 +251,15 @@ export class WithdrawalService {
       userId: publisherUserId,
       withdrawalRequestId: cancelled.id,
       amount: cancelled.amount,
-      balanceAfter,
+      balanceAfter: earningBalanceAfter,
     });
 
     this.logger.log(
       `Withdrawal cancelled withdrawalId=${cancelled.id} publisherUserId=${publisherUserId} ` +
-        `amount=${cancelled.amount} balanceAfter=${balanceAfter}`,
+        `amount=${cancelled.amount} earningBalanceAfter=${earningBalanceAfter}`,
     );
 
-    return { ...this.toOutput(cancelled), balanceAfter };
+    return { ...this.toOutput(cancelled), earningBalanceAfter };
   }
 
   // ---- Đọc (US2) ----
@@ -320,13 +324,13 @@ export class WithdrawalService {
       throw WithdrawalIdempotencyKeyReusedException;
     }
 
-    const balanceAfter = await this.withdrawalRepo.findLatestLedgerBalanceAfter(row.id);
-    if (balanceAfter === null) {
+    const earningBalanceAfter = await this.withdrawalRepo.findLatestLedgerBalanceAfter(row.id);
+    if (earningBalanceAfter === null) {
       // Mọi đơn đều sinh bút toán trong cùng transaction, nên thiếu là bất biến vỡ.
       this.logger.error(`Withdrawal has no ledger entry withdrawalId=${row.id}`);
       throw new Error('Withdrawal without a ledger entry');
     }
-    return { ...this.toOutput(row), balanceAfter };
+    return { ...this.toOutput(row), earningBalanceAfter };
   }
 
   private rowToClaim(row: WithdrawalRow): WithdrawalClaim {

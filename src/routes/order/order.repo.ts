@@ -13,6 +13,7 @@ export type LockedOffer = {
 
 export type LockedProfile = {
   balance: bigint;
+  earningBalance: bigint;
 };
 
 // An Order carries the purchase itself: one Product, one offer, one frozen snapshot. The
@@ -113,9 +114,13 @@ export class OrderRepo {
       ? [input.customerId, input.publisherUserId]
       : [input.customerId];
     const rows = await this.prisma.$queryRaw<
-      { userId: string; balance: bigint | number | string }[]
+      {
+        userId: string;
+        balance: bigint | number | string;
+        earningBalance: bigint | number | string;
+      }[]
     >`
-      SELECT p."userId", p.balance
+      SELECT p."userId", p.balance, p."earningBalance"
       FROM "Profile" p
       JOIN "User" u ON u.id = p."userId"
       WHERE p."userId" = ANY(${userIds}::uuid[])
@@ -126,7 +131,12 @@ export class OrderRepo {
     `;
     const customerRow = rows.find((row) => row.userId === input.customerId);
     return {
-      customer: customerRow ? { balance: toBigInt(customerRow.balance) } : null,
+      customer: customerRow
+        ? {
+            balance: toBigInt(customerRow.balance),
+            earningBalance: toBigInt(customerRow.earningBalance),
+          }
+        : null,
       publisherExists:
         !input.publisherUserId || rows.some((row) => row.userId === input.publisherUserId),
     };
@@ -134,27 +144,48 @@ export class OrderRepo {
 
   // ---- Writes ----
 
-  // Conditional in the statement itself, so a concurrent top-up or purchase can never
-  // drive the balance below zero. Returns the balance left after the debit, or null when
-  // no row matched. The balance comes from the statement that changed it: reading it back
-  // separately would let two concurrent purchases record the same figure in the ledger.
-  async debitBalance({
+  // Trừ ví mua hàng TRƯỚC, phần còn thiếu mới trừ sang ví bán hàng (spec 014 FR-007), và
+  // làm trong MỘT câu lệnh. Hai câu UPDATE sẽ để lại một khoảnh khắc ví mua đã bị trừ mà ví
+  // bán chưa — FR-009 cấm để lại nửa giao dịch.
+  //
+  // Phải xuống raw SQL: `updateManyAndReturn` không biểu diễn được số học giữa HAI CỘT của
+  // cùng một dòng, `decrement` chỉ nhận hằng số.
+  //
+  // Điều kiện `balance + "earningBalance" >= amount` nằm TRONG câu lệnh, nên hai lệnh mua
+  // song song không bao giờ đẩy được ví nào xuống âm. Khớp 0 dòng = không đủ tiền (tổng hai
+  // ví), đúng khuôn cũ của debitBalance.
+  //
+  // Trả về số dư SAU của cả hai ví; người gọi lấy hiệu với số dư TRƯỚC để biết mỗi ví đã
+  // góp bao nhiêu, rồi mới ghi được bút toán cho từng chân.
+  async debitTwoWallets({
     customerId,
     amount,
   }: {
     customerId: string;
     amount: bigint;
-  }): Promise<bigint | null> {
-    const rows = await this.prisma.profile.updateManyAndReturn({
-      where: { userId: customerId, deletedAt: null, balance: { gte: amount } },
-      data: { balance: { decrement: amount } },
-      select: { balance: true },
-    });
-    return rows[0]?.balance ?? null;
+  }): Promise<{ balance: bigint; earningBalance: bigint } | null> {
+    const rows = await this.prisma.$queryRaw<
+      { balance: bigint | number | string; earningBalance: bigint | number | string }[]
+    >`
+      UPDATE "Profile"
+         SET balance          = balance - LEAST(balance, ${amount}::bigint),
+             "earningBalance" = "earningBalance" - (${amount}::bigint - LEAST(balance, ${amount}::bigint))
+       WHERE "userId" = ${customerId}::uuid
+         AND "deletedAt" IS NULL
+         AND balance + "earningBalance" >= ${amount}::bigint
+      RETURNING balance, "earningBalance"
+    `;
+    const row = rows[0];
+    return row
+      ? { balance: toBigInt(row.balance), earningBalance: toBigInt(row.earningBalance) }
+      : null;
   }
 
   // Unconditional, unlike the customer debit: a credit has no lower bound to violate.
-  // Returns the balance after the credit, same shape as debitBalance above.
+  //
+  // Vào VÍ BÁN HÀNG, không phải ví mua hàng (spec 014 FR-013). Đây là nguồn vào duy nhất
+  // của ví bán hàng, và ví bán hàng là nguồn duy nhất của đơn rút tiền — nối hai điều đó
+  // lại chính là điều spec 014 tồn tại để bảo đảm: chỉ tiền KIẾM ĐƯỢC mới rút ra được.
   async creditPublisherBalance({
     publisherUserId,
     amount,
@@ -164,10 +195,10 @@ export class OrderRepo {
   }): Promise<bigint | null> {
     const rows = await this.prisma.profile.updateManyAndReturn({
       where: { userId: publisherUserId, deletedAt: null },
-      data: { balance: { increment: amount } },
-      select: { balance: true },
+      data: { earningBalance: { increment: amount } },
+      select: { earningBalance: true },
     });
-    return rows[0]?.balance ?? null;
+    return rows[0]?.earningBalance ?? null;
   }
 
   async createOrder(input: {

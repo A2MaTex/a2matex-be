@@ -25,7 +25,14 @@ export const ProfileOutput = Profile.pick({
   email: true,
   createdAt: true,
 }).extend({
+  // `balance` = ví MUA HÀNG (tiền nạp, không rút được). Tên giữ nguyên, nghĩa đã hẹp lại
+  // sau spec 014 — phía giao diện cũ đọc nó làm "số dư của bạn" sẽ hiển thị THIẾU tiền của
+  // nhà phát hành mà không báo lỗi gì.
   balance: zBigIntAsNumber(),
+  // Ví BÁN HÀNG. Đặt tên theo NGUỒN GỐC chứ không theo "rút được": tài khoản bị khoá hoặc
+  // chưa đạt ngưỡng tối thiểu thì vẫn không rút được, lúc đó cái tên kia sẽ nói dối.
+  // Kiểu number chứ không string — bám đúng `balance` ở ngay trên, dù nhánh sổ cái dùng string.
+  earningBalance: zBigIntAsNumber(),
   roles: z.array(ProfileRoleOutput),
 });
 

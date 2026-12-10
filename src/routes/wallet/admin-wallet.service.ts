@@ -52,7 +52,8 @@ export class AdminWalletService {
 
   // RepeatableRead chứ không phải transaction trần: mặc định READ COMMITTED cấp ảnh chụp
   // mới cho TỪNG câu lệnh, nên ba lần đọc vẫn lệch nhau. Bất biến totalIn - totalOut =
-  // balance mà bảng này hứa chỉ đúng khi cả ba cùng nhìn một ảnh chụp.
+  // totalBalance (TỔNG hai ví, không phải riêng `balance` — xem wallet.model.ts) mà bảng
+  // này hứa chỉ đúng khi cả ba cùng nhìn một ảnh chụp.
   @Transactional({ isolationLevel: 'RepeatableRead' })
   async getUserWallet(input: {
     userId: string;
@@ -85,6 +86,10 @@ export class AdminWalletService {
     return {
       user,
       balance: user.balance,
+      earningBalance: user.earningBalance,
+      // Con số mà breakdown bên dưới cân với. Tính ở đây chứ không bắt người đọc tự cộng:
+      // bảng này dùng để quyết định chi tiền thật.
+      totalBalance: user.balance + user.earningBalance,
       breakdown: {
         in: inRows,
         out: outRows,
@@ -110,7 +115,11 @@ export class AdminWalletService {
     const cashIn = n(r.e?.cash_in);
     const issuedCredit = n(r.e?.issued_credit);
     const paidOut = n(r.e?.paid_out);
-    const owedToUsers = n(r.e?.owed_to_users);
+    // Hai ví của người dùng đứng riêng, và tổng của chúng mới vào đẳng thức: nhìn riêng mới
+    // biết sàn đang nợ bao nhiêu khoản RÚT ĐƯỢC — con số quyết định khi duyệt chi.
+    const owedMain = n(r.e?.owed_main);
+    const owedEarning = n(r.e?.owed_earning);
+    const owedToUsers = owedMain + owedEarning;
     const platformBalance = n(r.e?.platform_balance);
     const awaitingPayout = n(r.e?.awaiting_payout);
 
@@ -128,6 +137,8 @@ export class AdminWalletService {
         cashIn,
         issuedCredit,
         paidOut,
+        owedMain,
+        owedEarning,
         owedToUsers,
         platformBalance,
         awaitingPayout,
@@ -136,7 +147,12 @@ export class AdminWalletService {
         balanced: leftSide === rightSide,
       },
       checks: [
-        { code: 'a', label: 'Ví người dùng khớp sổ cái', ok: r.a.length === 0, offenders: r.a },
+        {
+          code: 'a',
+          label: 'Ví người dùng khớp sổ cái (tính RIÊNG từng ví)',
+          ok: r.a.length === 0,
+          offenders: r.a,
+        },
         { code: 'b', label: 'Ví sàn khớp sổ cái', ok: r.b.length === 0, offenders: r.b },
         { code: 'c', label: 'Đơn hàng khớp ba bút toán', ok: r.c.length === 0, offenders: r.c },
         { code: 'd', label: 'Chuyển khoản đủ hai chân', ok: r.d.length === 0, offenders: r.d },

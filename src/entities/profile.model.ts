@@ -18,6 +18,7 @@ export const Profile = BaseWithUserFields.extend({
   phone: z.string().nullable(),
   email: z.string().nullable(),
   balance: z.bigint(),
+  earningBalance: z.bigint(),
 });
 
 export type ProfileType = z.infer<typeof Profile>;
