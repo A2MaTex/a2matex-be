@@ -367,7 +367,6 @@ export function validateEditorGraphCatalog(
   // The service loaded all distinct requested types in one query. A missing map entry therefore
   // means that the type is unknown, disabled, or deleted in the current catalog snapshot.
   const definitionByType = new Map(definitions.map((definition) => [definition.type, definition]));
-  const findInputs = new Map<string, NonNullable<WorkflowNodeDefinitionType['inputSchema']>>();
 
   // Catalog pass 1 - validate the node type first. Config cannot be interpreted safely when its
   // system-owned definition is unavailable, so that node stops here instead of emitting guesses.
@@ -386,9 +385,7 @@ export function validateEditorGraphCatalog(
       return;
     }
     if (node.type === ANDROID_FIND_ELEMENT_TYPE) {
-      const checked = validateFindElementConfig(node, index);
-      errors.push(...checked.diagnostics);
-      if (checked.inputs) findInputs.set(node.id, checked.inputs);
+      errors.push(...validateFindElementConfig(node, index));
     } else if (node.type !== SWITCH_TYPE) {
       errors.push(...validateNodeTargeting(node, index, definition));
     }
@@ -468,6 +465,6 @@ export function validateEditorGraphCatalog(
 
   return errors.concat(
     validateSwitches(graph, definitionByType.has(SWITCH_TYPE)).diagnostics,
-    validateNodeBindings(graph, definitionByType, workflowInputSchema, findInputs),
+    validateNodeBindings(graph, definitionByType, workflowInputSchema),
   );
 }

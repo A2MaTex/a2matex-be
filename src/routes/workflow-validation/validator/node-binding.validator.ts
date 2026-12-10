@@ -18,7 +18,7 @@ import {
   ANDROID_FIND_ELEMENT_TYPE,
   SwitchOperator,
 } from '../../node-catalog/node-catalog.constant.ts';
-import { isFindElementOperandValid } from '../../node-catalog/find-element.model.ts';
+import { isFindElementInputValid } from '../../node-catalog/find-element.model.ts';
 
 type InputSchema = NonNullable<WorkflowNodeDefinitionType['inputSchema']>;
 type WorkflowBindingKindValue = (typeof WorkflowBindingKind)[keyof typeof WorkflowBindingKind];
@@ -39,7 +39,6 @@ export function validateNodeBindings(
   graph: EditorGraphType,
   definitions: Map<string, WorkflowNodeDefinitionType>,
   workflowInputSchema?: InputSchema,
-  findInputs: ReadonlyMap<string, InputSchema> = new Map(),
 ): WorkflowValidationDiagnosticType[] {
   const diagnostics: WorkflowValidationDiagnosticType[] = [];
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -75,11 +74,7 @@ export function validateNodeBindings(
     const mode = targeting?.modes.find(({ mode }) => mode === node.config.targetMode);
     if (targeting && !mode) return;
     const isFind = node.type === ANDROID_FIND_ELEMENT_TYPE;
-    const inputSchema =
-      mode?.bindingSchema ?? (isFind ? findInputs.get(node.id) : definition.inputSchema);
-    // Invalid structured config was diagnosed in the catalog pass. Do not
-    // reinterpret its predicate keys or emit dependent binding errors.
-    if (isFind && !inputSchema) return;
+    const inputSchema = mode?.bindingSchema ?? definition.inputSchema;
     const isSet = node.type === 'flow.set_variable';
     const isWait = node.type === 'flow.wait_variable';
     const isSwitch = node.type === SWITCH_TYPE;
@@ -158,7 +153,7 @@ export function validateNodeBindings(
         if (!isSet && !isSwitch && input && !isNodeFieldValueValid(parsed.data.value, input)) {
           report(field);
         }
-        if (isFind && !isFindElementOperandValid(parsed.data.value)) report(field);
+        if (isFind && !isFindElementInputValid(parsed.data.value)) report(field);
         if (isSwitch) {
           types.set(field, typeof parsed.data.value);
         }

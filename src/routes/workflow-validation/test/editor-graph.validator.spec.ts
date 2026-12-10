@@ -1,5 +1,4 @@
 import type { Prisma } from '../../../generated/prisma/client.ts';
-import { FindElementConfigContract } from '../../node-catalog/find-element.model.ts';
 import { sha256Hex } from '../../node-catalog/node-catalog.util.ts';
 import {
   prepareWorkflowRevisionSourceSnapshot,
@@ -1132,7 +1131,7 @@ describe('Find Element compiler and binding acceptance', () => {
       ['ế'.repeat(5000), true],
       ['\ud800', false],
     ] as const) {
-      graph.nodes[1].bindings.title = { kind: 'LITERAL', value };
+      graph.nodes[1].bindings.keyword = { kind: 'LITERAL', value };
       const result = compiler.compileWorkflow(
         graph,
         findElementParity.inputSchema,
@@ -1140,7 +1139,7 @@ describe('Find Element compiler and binding acceptance', () => {
       );
       expect(result.success).toBe(valid);
       if (result.success)
-        expect(result.runtimeIr.nodes[1].inputs.title).toEqual({ source: 'LITERAL', value });
+        expect(result.runtimeIr.nodes[1].inputs.keyword).toEqual({ source: 'LITERAL', value });
       else
         expect(result.validation.errors.map(({ code }) => code)).toEqual([
           'NODE_VALUE_BINDING_INVALID',
@@ -1148,30 +1147,52 @@ describe('Find Element compiler and binding acceptance', () => {
     }
   });
 
-  it('checks boolean operands, optional inputs and required producer output types', () => {
-    const graph = structuredClone(findElementParity.graphs.base);
-    const config = FindElementConfigContract.parse(graph.nodes[1].config);
-    config.conditions[0].steps[0].predicates[0].attribute = 'enabled';
-    config.conditions[0].steps[0].predicates[0].operator = 'EQ';
-    graph.nodes[1].config = config;
-    graph.nodes[1].bindings.title = { kind: 'LITERAL', value: true };
+  it('uses normal static string types, required workflow inputs and producer checks for both inputs', () => {
+    for (const field of ['containerResourceId', 'keyword']) {
+      for (const binding of [
+        { kind: 'LITERAL', value: '  Tên sản phẩm 🎟️  ' },
+        { kind: 'WORKFLOW_INPUT', inputName: 'productTitle' },
+        { kind: 'FLOW_VARIABLE', name: 'selection' },
+        { kind: 'GLOBAL_VARIABLE', name: 'selection' },
+        { kind: 'NODE_OUTPUT', nodeId: 'producer', field: 'text' },
+      ]) {
+        const graph = structuredClone(findElementParity.graphs.producer);
+        graph.nodes[2].bindings[field] = binding;
+        const result = compiler.compileWorkflow(
+          graph,
+          findElementParity.inputSchema,
+          BASIC_NODE_DEFINITIONS,
+        );
+        expect(result.success).toBe(true);
+        if (result.success)
+          expect(result.runtimeIr.nodes[2].inputs[field]).toEqual(
+            Object.fromEntries(
+              Object.entries(binding).map(([key, value]) => [
+                key === 'kind' ? 'source' : key,
+                value,
+              ]),
+            ),
+          );
+      }
+    }
+    const optional = { ...(findElementParity.inputSchema as object), required: [] };
     expect(
-      compiler.compileWorkflow(graph, findElementParity.inputSchema, BASIC_NODE_DEFINITIONS)
-        .success,
-    ).toBe(true);
-    graph.nodes[1].bindings.title = { kind: 'WORKFLOW_INPUT', inputName: 'productTitle' };
-    expect(
-      compiler.compileWorkflow(graph, findElementParity.inputSchema, BASIC_NODE_DEFINITIONS)
+      compiler.compileWorkflow(findElementParity.graphs.base, optional, BASIC_NODE_DEFINITIONS)
         .success,
     ).toBe(false);
-    const optional = { ...(findElementParity.inputSchema as object), required: [] };
-    const ordinary = structuredClone(findElementParity.graphs.base);
-    expect(compiler.compileWorkflow(ordinary, optional, BASIC_NODE_DEFINITIONS).success).toBe(
-      false,
-    );
+    const wrongSchema = {
+      type: 'object',
+      properties: { productTitle: { type: 'boolean' } },
+      required: ['productTitle'],
+      additionalProperties: false,
+    };
+    expect(
+      compiler.compileWorkflow(findElementParity.graphs.base, wrongSchema, BASIC_NODE_DEFINITIONS)
+        .success,
+    ).toBe(false);
     const wrongOutput = structuredClone(findElementParity.graphs.producer);
     wrongOutput.nodes[1].type = 'android.check_element';
-    wrongOutput.nodes[2].bindings.title = {
+    wrongOutput.nodes[2].bindings.keyword = {
       kind: 'NODE_OUTPUT',
       nodeId: 'producer',
       field: 'exists',
@@ -1185,7 +1206,7 @@ describe('Find Element compiler and binding acceptance', () => {
   it('rejects a later producer and accepts Find coordinates for targeting', () => {
     const graph = structuredClone(findElementParity.graphs.producer);
     graph.nodes[1].bindings = { selector_id: { kind: 'LITERAL', value: 'com.example:id/title' } };
-    graph.nodes[2].bindings.title = { kind: 'NODE_OUTPUT', nodeId: 'producer', field: 'text' };
+    graph.nodes[2].bindings.keyword = { kind: 'NODE_OUTPUT', nodeId: 'producer', field: 'text' };
     graph.edges = [
       { id: 'a', sourceNodeId: 'start', sourcePort: 'success', targetNodeId: 'find' },
       { id: 'b', sourceNodeId: 'find', sourcePort: 'success', targetNodeId: 'producer' },
@@ -1226,7 +1247,7 @@ describe('Find Element compiler and binding acceptance', () => {
     if (result.success) expect(result.runtimeIr.minimumRuntimeVersion).toBe('0.4.0');
   });
 
-  it('preserves selectors and common settings through frozen compilation and hashing', () => {
+  it('preserves simple Find config and common settings through frozen compilation and hashing', () => {
     const graph = structuredClone(findElementParity.graphs.base);
     Object.assign(graph.nodes[1], {
       postDelayMs: 25,
@@ -1236,7 +1257,8 @@ describe('Find Element compiler and binding acceptance', () => {
     const definitions = structuredClone(BASIC_NODE_DEFINITIONS);
     const findDefinition = definitions.find(({ type }) => type === 'android.find_element')!;
     findDefinition.defaultTimeoutMs = 60000;
-    findDefinition.configSchema.properties.container.description = 'Choose the list container';
+    findDefinition.inputSchema.properties.containerResourceId.description =
+      'Choose the list container';
     const snapshot = prepareWorkflowRevisionSourceSnapshot({
       draft: {
         version: 1,

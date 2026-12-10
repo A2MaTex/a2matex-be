@@ -9,11 +9,12 @@ import {
   DEFAULT_ANDROID_CHECK_ELEMENT_TIMEOUT_MS,
   MAX_ANDROID_ELEMENT_WAIT_MS,
   ANDROID_ELEMENT_QUERY_MIN_RUNTIME_VERSION,
+  DEFAULT_FIND_ELEMENT_MATCH,
+  DEFAULT_FIND_ELEMENT_SEARCH,
 } from '../node-catalog.constant.ts';
 import {
   NodeDefinitionCatalogContract,
   NodeDefinitionContract,
-  FindElementDynamicInputsContract,
   NodeInputObjectSchema,
   NodeObjectSchema,
 } from '../node-definition.model.ts';
@@ -76,7 +77,7 @@ describe('NodeDefinitionContract', () => {
       expect(definition.inputSchema.required).toEqual(['selector_id']);
       expect(definition.inputSchema.properties.selector_id).toEqual({
         type: 'string',
-        pattern: '^[^\\s:]+:id/[^\\s/]+$',
+        minLength: 1,
       });
       expect(definition.editorHints).not.toHaveProperty('targeting');
     }
@@ -308,7 +309,7 @@ describe('NodeDefinitionContract', () => {
   });
 });
 
-describe('Find Element structured contract', () => {
+describe('Find Element simple contract', () => {
   const definition = BASIC_NODE_DEFINITIONS.find(({ type }) => type === 'android.find_element')!;
   const fixture = JSON.parse(
     readFileSync(
@@ -319,21 +320,38 @@ describe('Find Element structured contract', () => {
   const config = () =>
     FindElementConfigContract.parse(structuredClone(fixture.graphs.base.nodes[1].config));
 
-  it('checks the executable descriptor while allowing metadata and valid timeout changes', () => {
+  it('publishes static inputs and exact defaults while retaining metadata and version conventions', () => {
     expect(definition).toMatchObject({
       minimumRuntimeVersion: '0.4.0',
       defaultTimeoutMs: 330000,
       outputPorts: { ports: ['success', 'error'] },
       capabilities: ['android.device.control'],
     });
-    expect(definition.editorHints).not.toHaveProperty('targeting');
-    expect(definition.configSchema.properties.conditions).toMatchObject({
-      minimumItems: 1,
+    expect(definition.inputSchema).toEqual({
+      type: 'object',
+      properties: {
+        containerResourceId: { type: 'string', minLength: 1 },
+        keyword: { type: 'string', minLength: 1 },
+      },
+      required: ['containerResourceId', 'keyword'],
+      additionalProperties: false,
     });
-    expect(definition.configSchema.properties.conditions).not.toHaveProperty('maximumItems');
+    expect(definition.editorHints).not.toHaveProperty('targeting');
+    expect(definition.configSchema.required).toEqual(['match', 'search']);
+    expect(definition.configSchema.properties.match).toMatchObject({
+      enum: ['EQ', 'CONTAINS'],
+      default: 'CONTAINS',
+    });
+    const search = definition.configSchema.properties.search;
+    expect(search.default).toEqual(DEFAULT_FIND_ELEMENT_SEARCH);
+    expect({ match: DEFAULT_FIND_ELEMENT_MATCH, search: DEFAULT_FIND_ELEMENT_SEARCH }).toEqual(
+      config(),
+    );
+    const properties = search.properties as Record<string, { default: unknown }>;
     expect(
-      FindElementDynamicInputsContract.safeParse(definition.inputSchema.dynamicInputs).success,
-    ).toBe(true);
+      Object.fromEntries(Object.entries(properties).map(([key, value]) => [key, value.default])),
+    ).toEqual(DEFAULT_FIND_ELEMENT_SEARCH);
+    expect(properties).not.toHaveProperty('gestureArea');
     for (const field of ['configSchema', 'inputSchema', 'outputSchema', 'editorHints'] as const) {
       const broken = { ...structuredClone(definition), [field]: {} };
       expect(NodeDefinitionContract.safeParse(broken).success).toBe(false);
@@ -343,144 +361,50 @@ describe('Find Element structured contract', () => {
     }
     const revised = structuredClone(definition);
     revised.defaultTimeoutMs = 60000;
-    revised.configSchema.properties.container.description = 'Choose the list container';
+    revised.inputSchema.properties.containerResourceId.description = 'Choose the list container';
     revised.editorHints.bindingKinds!.reverse();
     expect(NodeDefinitionContract.safeParse(revised).success).toBe(true);
     expect(WorkflowNodeDefinition.safeParse(brokenValidationDefinition(revised)).success).toBe(
       true,
     );
-    const badDescriptor = structuredClone(definition);
-    badDescriptor.inputSchema.dynamicInputs = { selectorOperand: { valueTypeFrom: 'unsupported' } };
-    expect(NodeDefinitionContract.safeParse(badDescriptor).success).toBe(false);
-    expect(
-      WorkflowNodeDefinition.safeParse(brokenValidationDefinition(badDescriptor)).success,
-    ).toBe(false);
+    const old = structuredClone(definition);
+    old.inputSchema.dynamicInputs = { selectorOperand: { valueTypeFrom: 'predicate.attribute' } };
+    expect(NodeDefinitionContract.safeParse(old).success).toBe(false);
+    expect(WorkflowNodeDefinition.safeParse(brokenValidationDefinition(old)).success).toBe(false);
     const broken = structuredClone(definition);
     broken.minimumRuntimeVersion = '0.3.0';
     expect(NodeDefinitionContract.safeParse(broken).success).toBe(false);
   });
 
-  const mutations: Array<[string, (value: ReturnType<typeof config>) => void]> = [
-    [
-      'empty steps',
-      (c) => {
-        c.item.steps = [];
-      },
-    ],
-    [
-      'empty predicates',
-      (c) => {
-        c.item.steps[0].predicates = [];
-      },
-    ],
-    [
-      'empty conditions',
-      (c) => {
-        c.conditions = [];
-      },
-    ],
-    [
-      'SELF container',
-      (c) => {
-        c.container.steps[0].relation = 'SELF';
-      },
-    ],
-    [
-      'late SELF condition',
-      (c) => {
-        c.conditions[0].steps.push({
-          relation: 'SELF',
-          predicates: [{ attribute: 'text', operator: 'EQ', inputKey: 'late' }],
-        });
-      },
-    ],
-    [
-      'missing query target',
-      (c) => {
-        c.target = { kind: 'QUERY' };
-      },
-    ],
-    [
-      'query on SELF target',
-      (c) => {
-        c.target.query = structuredClone(c.conditions[0]);
-      },
-    ],
-    [
-      'invalid area',
-      (c) => {
-        c.search.gestureArea = {
-          startXPercent: 0,
-          endXPercent: 100,
-          startYPercent: 70,
-          endYPercent: 60,
-        };
-      },
-    ],
-    [
-      'negative scroll count',
-      (c) => {
-        c.search.maxScrolls = -1;
-      },
-    ],
-    [
-      'zero search duration',
-      (c) => {
-        c.search.searchTimeoutMs = 0;
-      },
-    ],
-    [
-      'fractional scrolls',
-      (c) => {
-        c.search.maxScrolls = 1.5;
-      },
-    ],
-    [
-      'invalid input key',
-      (c) => {
-        c.item.steps[0].predicates[0].inputKey = 'bad.key';
-      },
-    ],
-  ];
-  it.each(mutations)('rejects %s', (_name, mutate) => {
-    const value = config();
-    mutate(value);
-    expect(FindElementConfigContract.safeParse(value).success).toBe(false);
+  it('rejects old selectors, missing fields, custom area and malformed search without injecting defaults', () => {
+    for (const value of [
+      {},
+      { search: config().search },
+      { ...config(), match: 'FIRST' },
+      { ...config(), item: { steps: [] } },
+      { ...config(), search: { ...config().search, gestureArea: {} } },
+      { ...config(), search: { ...config().search, maxScrolls: -1 } },
+      { ...config(), search: { ...config().search, maxScrolls: 0.5 } },
+      { ...config(), search: { ...config().search, searchTimeoutMs: 0 } },
+      { ...config(), search: { ...config().search, distancePercent: 101 } },
+      { ...config(), search: { ...config().search, durationMs: 60001 } },
+      { ...config(), search: { ...config().search, settleMs: null } },
+    ])
+      expect(FindElementConfigContract.safeParse(value).success).toBe(false);
+    expect(FindElementConfigContract.parse(config())).toEqual(fixture.graphs.base.nodes[1].config);
   });
 
-  it('accepts publisher-authored selectors and search settings beyond the removed quotas', () => {
+  it('preserves zero values and publisher search tuning without extra quotas', () => {
     const value = config();
-    value.conditions = Array.from({ length: 9 }, (_, condition) => ({
-      steps: Array.from({ length: 5 }, (_, step) => ({
-        relation: 'DESCENDANT' as const,
-        predicates: Array.from({ length: 8 }, (_, index) => ({
-          attribute: 'text' as const,
-          operator: 'EQ' as const,
-          inputKey: `operand${condition}_${step}_${index}`.padEnd(100, 'x'),
-        })),
-      })),
-    }));
-    value.search.maxScrolls = 1000;
-    value.search.searchTimeoutMs = 600000;
-    value.search.settleMs = 60000;
-    expect(Buffer.byteLength(JSON.stringify(value))).toBeGreaterThan(32768);
-    for (const distance of [1, 100]) {
-      value.search.distancePercent = distance;
-      expect(FindElementConfigContract.safeParse(value).success).toBe(true);
-    }
-  });
-
-  it('allows condition SELF, zero scroll and ordered container-relative area', () => {
-    const value = config();
-    value.conditions[0].steps[0].relation = 'SELF';
-    value.search.maxScrolls = 0;
-    value.search.gestureArea = {
-      startXPercent: 0,
-      startYPercent: 0,
-      endXPercent: 100,
-      endYPercent: 100,
-    };
-    expect(FindElementConfigContract.safeParse(value).success).toBe(true);
+    Object.assign(value.search, { maxScrolls: 0, settleMs: 0, distancePercent: 1 });
+    expect(FindElementConfigContract.parse(value)).toEqual(value);
+    Object.assign(value.search, {
+      maxScrolls: 1000,
+      searchTimeoutMs: 600000,
+      settleMs: 60000,
+      distancePercent: 100,
+    });
+    expect(FindElementConfigContract.parse(value)).toEqual(value);
   });
 });
 

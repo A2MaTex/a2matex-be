@@ -67,7 +67,11 @@ export function isNodeFieldValueValid(value: Prisma.JsonValue, schema: FieldSche
   // closed, preventing the backend from silently accepting a value it cannot validate.
   switch (schema.type) {
     case 'string':
-      return typeof value === 'string' && isStringConstraintSatisfied(value, schema);
+      return (
+        typeof value === 'string' &&
+        !/[\uD800-\uDFFF]/u.test(value) &&
+        isStringConstraintSatisfied(value, schema)
+      );
     case 'integer':
       return (
         typeof value === 'number' &&
