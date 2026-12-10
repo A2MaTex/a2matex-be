@@ -24,6 +24,7 @@ import { ProductOfferModule } from './routes/product-offer/product-offer.module.
 import { EntitlementModule } from './routes/entitlement/entitlement.module.ts';
 import { ExecutionAuthorizationModule } from './routes/execution-authorization/execution-authorization.module.ts';
 import { OrderModule } from './routes/order/order.module.ts';
+import { ReportModule } from './routes/report/report.module.ts';
 import { WalletModule } from './routes/wallet/wallet.module.ts';
 import { WithdrawalModule } from './routes/withdrawal/withdrawal.module.ts';
 import { WorkflowValidationModule } from './routes/workflow-validation/workflow-validation.module.ts';
@@ -63,6 +64,7 @@ import { AdminAnalyticsModule } from './routes/admin-analytics/admin-analytics.m
     ProductOfferModule,
     EntitlementModule,
     OrderModule,
+    ReportModule,
     ExecutionAuthorizationModule,
     WalletModule,
     WithdrawalModule,

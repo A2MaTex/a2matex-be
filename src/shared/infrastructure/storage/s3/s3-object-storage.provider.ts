@@ -173,7 +173,7 @@ export class S3ObjectStorageProvider implements ObjectStorageProvider {
     }
   }
 
-  async getDownloadUrl(key: string, filename: string) {
+  async getDownloadUrl(key: string, filename: string, options?: { inline?: boolean; expiresIn?: number }) {
     try {
       const safeFilename = filename.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
       return getSignedUrl(
@@ -181,9 +181,9 @@ export class S3ObjectStorageProvider implements ObjectStorageProvider {
         new GetObjectCommand({
           Bucket: this.getBucket(),
           Key: key,
-          ResponseContentDisposition: `attachment; filename="${safeFilename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+          ResponseContentDisposition: `${options?.inline ? 'inline' : 'attachment'}; filename="${safeFilename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
         }),
-        { expiresIn: envConfig.FILE_DOWNLOAD_URL_TTL },
+        { expiresIn: options?.expiresIn ?? envConfig.FILE_DOWNLOAD_URL_TTL },
       );
     } catch (error) {
       Logger.error(

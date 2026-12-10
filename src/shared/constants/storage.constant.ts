@@ -4,6 +4,7 @@ export const STATIC_CONTENT_TYPE_MAX_LENGTH = 255;
 export const STATIC_PREFIX_SEGMENT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const DEFAULT_STATIC_UPLOAD_MAX_SIZE_MB = 5;
 export const STATIC_IMAGE_PREFIX = 'images';
+export const REPORT_ATTACHMENT_PREFIX = 'report-attachments';
 export const STATIC_IMAGE_OUTPUT_CONTENT_TYPE = 'image/webp';
 export const STATIC_IMAGE_MAX_INPUT_PIXELS = 40_000_000;
 export const STATIC_IMAGE_MIN_QUALITY = 50;

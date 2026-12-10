@@ -1,7 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.ts';
 import type { StaticEntityType } from '../../entities/static.model.ts';
+import { REPORT_ATTACHMENT_PREFIX } from '../constants/storage.constant.ts';
 import { PrismaService } from '../services/prisma.service.ts';
+
+const nonReportObjects = { not: { startsWith: `${REPORT_ATTACHMENT_PREFIX}/` } };
 
 export type CreateStaticInput = {
   id: string;
@@ -75,7 +78,7 @@ export class StaticRepository {
       return;
     }
     data.updatedAt = new Date();
-    await this.prisma.static.update({ where: { id }, data });
+    await this.prisma.static.update({ where: { id, AND: { objectKey: nonReportObjects } }, data });
   }
 
   async createImage({
@@ -121,6 +124,7 @@ export class StaticRepository {
       where: {
         id,
         deletedAt: null,
+        objectKey: nonReportObjects,
       },
       select: {
         id: true,
@@ -140,6 +144,7 @@ export class StaticRepository {
       where: {
         objectKey: filekey,
         deletedAt: null,
+        NOT: { objectKey: { startsWith: `${REPORT_ATTACHMENT_PREFIX}/` } },
       },
       select: {
         id: true,
@@ -159,6 +164,7 @@ export class StaticRepository {
       where: {
         id,
         deletedAt: null,
+        objectKey: nonReportObjects,
       },
       select: {
         objectKey: true,
@@ -187,6 +193,7 @@ export class StaticRepository {
       where: {
         id,
         deletedAt: null,
+        objectKey: nonReportObjects,
       },
       data: {
         deletedAt: now,
@@ -233,6 +240,7 @@ export class StaticRepository {
     await this.prisma.static.deleteMany({
       where: {
         id,
+        objectKey: nonReportObjects,
       },
     });
   }
