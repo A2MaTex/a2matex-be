@@ -38,5 +38,9 @@ export interface ObjectStorageProvider {
   ): Promise<AbortMultipartUploadCommandOutput>;
   getMetadata(objectKey: string): Promise<any>;
   objectExists(key: string): Promise<boolean>;
-  getDownloadUrl(key: string, filename: string): Promise<string>;
+  getDownloadUrl(
+    key: string,
+    filename: string,
+    options?: { inline?: boolean; expiresIn?: number },
+  ): Promise<string>;
 }

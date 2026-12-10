@@ -13,6 +13,14 @@ export class EmailService {
   constructor() {
     this.resend = new Resend(envConfig.RESEND_API_KEY);
   }
+
+  async sendReportNotification(
+    message: { from: string; to: string; subject: string; text: string },
+    idempotencyKey: string,
+  ) {
+    const result = await this.resend.emails.send(message, { idempotencyKey });
+    if (result.error || !result.data) throw new Error('Report email was not accepted by Resend');
+  }
   async sendOTP(payload: { email: string; code: string; subject: string }) {
     // if (envConfig.NODE_ENV !== 'production') {
     //   console.log(`OTP Email: ${payload.email}, Code: ${payload.code}`);

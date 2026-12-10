@@ -53,8 +53,10 @@ export class ProductReleaseBuildHandler implements QueueConsumerHandler {
       this.logger.error(`build message key does not name its Submission id=${message.message.id}`);
       return MessageHandlerResult.FAILED;
     }
-
+    
     try {
+      this.logger.log(`Start consuming build request ${payload.data.submissionId}`)
+      
       const outcome = await this.productReleaseService.build(payload.data);
       // INVALID can never succeed, so it goes straight to the dead letter topic. RETRY is a
       // failed build attempt, tried again up to PRODUCT_RELEASE_BUILD_MAX_ATTEMPTS.

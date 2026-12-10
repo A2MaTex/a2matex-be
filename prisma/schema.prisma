@@ -27,6 +27,9 @@ model User {
   ExecutionLease                                      ExecutionLease[]
   orders                                              Order[]                         @relation("OrderCustomer")
   publisherOrders                                     Order[]                         @relation("OrderPublisher")
+  sentReports                                         Report[]                        @relation("ReportReporter")
+  receivedReports                                     Report[]                        @relation("ReportReceiver")
+  answeredReports                                     Report[]                        @relation("ReportResponder")
   createdPermissions                                  Permission[]                    @relation("PermissionCreatedBy")
   deletedPermissions                                  Permission[]                    @relation("PermissionDeletedBy")
   updatedPermissions                                  Permission[]                    @relation("PermissionUpdatedBy")
@@ -529,10 +532,61 @@ model Product {
   ProductMedia                       ProductMedia[]
   ProductOffer                       ProductOffer[]
   releases                           ProductRelease[] @relation("ProductReleases")
+  reports                            Report[]
   Submission                         Submission[]
 
   @@unique([projectId, publisherAccountId])
   @@index([publisherAccountId, status], where: raw("(\"deletedAt\" IS NULL)"))
+}
+
+/// Keep the routing, attachment count, and lifecycle checks in the SQL migration.
+model Report {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  idempotencyKey String       @db.Uuid
+  requestHash    String       @db.VarChar(64)
+  reporterId     String       @db.Uuid
+  receiverId     String?      @db.Uuid
+  productId      String?      @db.Uuid
+  content        String       @db.Text
+  imageIds       String[]     @default([]) @db.Uuid
+  status         ReportStatus @default(PENDING)
+  answer         String?      @db.Text
+  answerImageIds String[]     @default([]) @db.Uuid
+  responseById   String?      @db.Uuid
+  respondedAt    DateTime?    @db.Timestamptz(6)
+  cancelledAt    DateTime?    @db.Timestamptz(6)
+  resolvedAt     DateTime?    @db.Timestamptz(6)
+  expiresAt      DateTime     @db.Timestamptz(6)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime     @updatedAt @db.Timestamptz(6)
+  reporter       User         @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  receiver       User?        @relation("ReportReceiver", fields: [receiverId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  responseBy     User?        @relation("ReportResponder", fields: [responseById], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  product        Product?     @relation(fields: [productId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  notifications  ReportNotification[]
+
+  @@unique([reporterId, idempotencyKey])
+  @@unique([reporterId, productId], map: "uq_report_pending_product", where: raw("(status = 'PENDING'::\"ReportStatus\" AND \"productId\" IS NOT NULL)"))
+  @@index([reporterId, createdAt])
+  @@index([receiverId, status, createdAt])
+  @@index([productId, status])
+  @@index([status, expiresAt])
+  @@map("reports")
+}
+
+model ReportNotification {
+  reportId    String                 @db.Uuid
+  eventType   ReportNotificationType
+  payload     Json?
+  attempts    Int                    @default(0)
+  availableAt DateTime               @default(now()) @db.Timestamptz(6)
+  deliveredAt DateTime?              @db.Timestamptz(6)
+  createdAt   DateTime               @default(now()) @db.Timestamptz(6)
+  report      Report                 @relation(fields: [reportId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([reportId, eventType])
+  @@index([availableAt], map: "report_notifications_ready_idx", where: raw("(\"deliveredAt\" IS NULL)"))
+  @@map("report_notifications")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -1005,6 +1059,19 @@ enum EntitlementGrantSource {
 
 enum OrderStatus {
   PAID
+}
+
+enum ReportStatus {
+  PENDING
+  ANSWERED
+  REJECTED
+  CANCELLED
+}
+
+enum ReportNotificationType {
+  REPORT_CREATED
+  REPORT_ANSWERED
+  REPORT_EXPIRED
 }
 
 enum SystemAccountType {

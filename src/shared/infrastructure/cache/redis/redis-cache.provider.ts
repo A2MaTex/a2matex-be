@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import { createClient, RedisClientType } from 'redis';
 import { CacheKeyNotFoundError } from '../cache.error.ts';
 import { CacheExpiration, CacheProvider } from '../cache.interface.ts';
@@ -18,6 +19,7 @@ export type RedisCacheProviderOptions = {
 };
 
 export class RedisCacheProvider implements CacheProvider {
+  private readonly logger = new Logger(RedisCacheProvider.name);
   private readonly client: RedisClientType;
   private readonly keyPrefix: string;
 
@@ -29,6 +31,16 @@ export class RedisCacheProvider implements CacheProvider {
         port: options.port,
       },
       password: options.password,
+    });
+
+    let reportedConnectionError = false;
+    this.client.on('error', (error: Error) => {
+      if (reportedConnectionError) return;
+      reportedConnectionError = true;
+      this.logger.warn(`Redis client error (${error.name}); connection recovery is handled by the client.`);
+    });
+    this.client.on('ready', () => {
+      reportedConnectionError = false;
     });
   }
 

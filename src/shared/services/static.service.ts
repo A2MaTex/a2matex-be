@@ -16,6 +16,7 @@ import {
   MULTIPART_MAX_PARTS_PER_REQUEST,
   MULTIPART_MIN_PARTS_PER_REQUEST,
   MULTIPART_UPLOAD_CONTENT_FORMATS,
+  REPORT_ATTACHMENT_PREFIX,
   STATIC_CONTENT_TYPE_MAX_LENGTH,
   STATIC_IMAGE_CONTENT_TYPES,
   STATIC_IMAGE_INPUT_FORMATS,
@@ -150,6 +151,7 @@ export class StaticService {
 
     const id = randomUUID();
     const objectKey = buildStaticObjectKey(id, input.prefix);
+    this.assertNonReportObjectKey(objectKey);
     const originalFileName = path.basename(input.originalFileName.trim());
 
     const createdStatic = await this.staticRepository.create({
@@ -182,6 +184,7 @@ export class StaticService {
     this.validateFileMetadata(input);
     const id = randomUUID();
     const objectKey = buildStaticObjectKey(id, input.prefix);
+    this.assertNonReportObjectKey(objectKey);
     const created = await this.staticRepository.create({
       id,
       objectKey,
@@ -649,6 +652,12 @@ export class StaticService {
     } catch (error) {
       Logger.error('Get image failed', error instanceof Error ? error.stack : String(error));
       throw error;
+    }
+  }
+
+  private assertNonReportObjectKey(objectKey: string): void {
+    if (objectKey.startsWith(`${REPORT_ATTACHMENT_PREFIX}/`)) {
+      throw InvalidPrefixException;
     }
   }
 
