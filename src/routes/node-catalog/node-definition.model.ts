@@ -2,7 +2,6 @@ import { z } from 'zod';
 import {
   ANDROID_FIND_ELEMENT_TYPE,
   ANDROID_FIND_ELEMENT_MIN_RUNTIME_VERSION,
-  FIND_ELEMENT_OPERAND_PATHS,
   MAX_NODE_TIMEOUT_MS,
   NODE_CAPABILITY_CODE_MAX_LENGTH,
   NODE_CAPABILITY_CODE_PATTERN,
@@ -123,38 +122,33 @@ const WorkflowBindingKindContract = z.enum([
   WorkflowBindingKind.GLOBAL_VARIABLE,
 ]);
 
-export const FindElementDynamicInputsContract = z.strictObject({
-  selectorOperand: z.strictObject({
-    bindingKeyFrom: z.tuple([
-      z.literal(FIND_ELEMENT_OPERAND_PATHS[0]),
-      z.literal(FIND_ELEMENT_OPERAND_PATHS[1]),
-      z.literal(FIND_ELEMENT_OPERAND_PATHS[2]),
-      z.literal(FIND_ELEMENT_OPERAND_PATHS[3]),
-    ]),
-    valueTypeFrom: z.literal('predicate.attribute'),
-    bindingKinds: z
-      .array(WorkflowBindingKindContract)
-      .length(Object.values(WorkflowBindingKind).length)
-      .refine((kinds) => new Set(kinds).size === kinds.length),
-  }),
-});
-
-// Both definition entry points require the understood operand contract. Labels,
-// annotations and valid timeout changes do not alter selector interpretation.
 export function validateFindElementDefinition(
   definition: {
     type: string;
-    inputSchema?: { dynamicInputs?: unknown };
+    inputSchema?: z.infer<typeof NodeInputObjectSchema>;
     editorHints: { bindingKinds?: string[]; targeting?: unknown };
   },
   ctx: z.RefinementCtx,
 ) {
   if (definition.type !== ANDROID_FIND_ELEMENT_TYPE) return;
-  if (!FindElementDynamicInputsContract.safeParse(definition.inputSchema?.dynamicInputs).success) {
+  const inputs = definition.inputSchema;
+  const fields = ['containerResourceId', 'keyword'];
+  if (
+    !inputs ||
+    inputs.dynamicInputs !== undefined ||
+    Object.keys(inputs.properties).length !== fields.length ||
+    inputs.required.length !== fields.length ||
+    !fields.every(
+      (field) =>
+        inputs.required.includes(field) &&
+        inputs.properties[field]?.type === 'string' &&
+        inputs.properties[field]?.minLength === 1,
+    )
+  ) {
     ctx.addIssue({
       code: 'custom',
-      message: 'Find Element must publish its selector operand contract',
-      path: ['inputSchema', 'dynamicInputs'],
+      message: 'Find Element requires static containerResourceId and keyword string inputs',
+      path: ['inputSchema'],
     });
   }
   const kinds = definition.editorHints.bindingKinds ?? [];

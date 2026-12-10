@@ -1,7 +1,4 @@
-import {
-  FindElementConfigContract,
-  findElementInputs,
-} from '../../node-catalog/find-element.model.ts';
+import { FindElementConfigContract } from '../../node-catalog/find-element.model.ts';
 import {
   WORKFLOW_VALIDATION_DIAGNOSTIC_MESSAGES,
   WorkflowValidationDiagnosticCode,
@@ -13,7 +10,7 @@ import type {
 
 export function validateFindElementConfig(node: EditorGraphType['nodes'][number], index: number) {
   const parsed = FindElementConfigContract.safeParse(node.config);
-  if (parsed.success) return { diagnostics: [], inputs: findElementInputs(parsed.data) };
+  if (parsed.success) return [];
   const diagnostics: WorkflowValidationDiagnosticType[] = parsed.error.issues.map(({ path }) => ({
     code: WorkflowValidationDiagnosticCode.NODE_CONFIG_INVALID,
     message: WORKFLOW_VALIDATION_DIAGNOSTIC_MESSAGES.NODE_CONFIG_INVALID,
@@ -25,5 +22,5 @@ export function validateFindElementConfig(node: EditorGraphType['nodes'][number]
       ...path.map((part) => (typeof part === 'number' ? part : String(part))),
     ],
   }));
-  return { diagnostics, inputs: undefined };
+  return diagnostics;
 }

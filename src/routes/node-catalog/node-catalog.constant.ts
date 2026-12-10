@@ -80,47 +80,22 @@ export const ANDROID_FIND_ELEMENT_MIN_RUNTIME_VERSION = '0.4.0';
 export const DEFAULT_ANDROID_FIND_ELEMENT_TIMEOUT_MS =
   MAX_ANDROID_ELEMENT_WAIT_MS + DEFAULT_ANDROID_NODE_TIMEOUT_MS;
 
-export const FindElementRelation = {
-  SELF: 'SELF',
-  CHILD: 'CHILD',
-  DESCENDANT: 'DESCENDANT',
-} as const;
-export const FindElementOperator = {
-  EQ: 'EQ',
-  CONTAINS: 'CONTAINS',
-  STARTS_WITH: 'STARTS_WITH',
-  ENDS_WITH: 'ENDS_WITH',
-} as const;
-export const FindElementStringAttribute = {
-  RESOURCE_ID: 'resourceId',
-  CLASS_NAME: 'className',
-  PACKAGE_NAME: 'packageName',
-  TEXT: 'text',
-  CONTENT_DESCRIPTION: 'contentDescription',
-} as const;
-export const FindElementBooleanAttribute = {
-  ENABLED: 'enabled',
-  CLICKABLE: 'clickable',
-  LONG_CLICKABLE: 'longClickable',
-  CHECKABLE: 'checkable',
-  CHECKED: 'checked',
-  SELECTED: 'selected',
-  SCROLLABLE: 'scrollable',
-} as const;
-export const FindElementMatchPolicy = { FIRST: 'FIRST', REQUIRE_UNIQUE: 'REQUIRE_UNIQUE' } as const;
+export const FindElementOperator = { EQ: 'EQ', CONTAINS: 'CONTAINS' } as const;
 export const FindElementDirection = {
   DOWN: 'DOWN',
   UP: 'UP',
   LEFT: 'LEFT',
   RIGHT: 'RIGHT',
 } as const;
-export const FindElementTargetKind = { SELF: 'SELF', QUERY: 'QUERY' } as const;
-export const FIND_ELEMENT_OPERAND_PATHS = [
-  'config.container.steps[].predicates[].inputKey',
-  'config.item.steps[].predicates[].inputKey',
-  'config.conditions[].steps[].predicates[].inputKey',
-  'config.target.query.steps[].predicates[].inputKey',
-] as const;
+export const DEFAULT_FIND_ELEMENT_MATCH = FindElementOperator.CONTAINS;
+export const DEFAULT_FIND_ELEMENT_SEARCH = {
+  direction: FindElementDirection.DOWN,
+  maxScrolls: 5,
+  searchTimeoutMs: 30_000,
+  distancePercent: 100,
+  durationMs: 500,
+  settleMs: 1_000,
+} as const;
 
 // example: android.device.startApp, flow.branch.condition, flow.delay
 export const NODE_TYPE_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
