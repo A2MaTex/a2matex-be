@@ -32,6 +32,7 @@ export class ProfileRepo {
         phone: true,
         email: true,
         balance: true,
+        earningBalance: true,
         createdAt: true,
         user: {
           select: {

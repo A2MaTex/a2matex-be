@@ -52,16 +52,24 @@ export class WithdrawalRepo {
   // (order.repo.ts:107) — thêm một thứ tự khoá thứ ba vào hệ thống là deadlock 40P01.
   // Một khoá này đủ cho cả ba tranh chấp (số dư, mốc 24 giờ, huỷ trùng) vì cả ba đều
   // trong phạm vi một nhà phát hành.
-  async lockPublisherProfile(userId: string): Promise<{ balance: bigint } | null> {
-    const rows = await this.prisma.$queryRaw<{ balance: bigint | number | string }[]>`
-      SELECT p.balance
+  // Trả cả hai ví: đơn rút tiền chỉ đụng ví BÁN HÀNG, nhưng log lúc từ chối cần số dư để
+  // đọc ra được chuyện gì đã xảy ra.
+  async lockPublisherProfile(
+    userId: string,
+  ): Promise<{ balance: bigint; earningBalance: bigint } | null> {
+    const rows = await this.prisma.$queryRaw<
+      { balance: bigint | number | string; earningBalance: bigint | number | string }[]
+    >`
+      SELECT p.balance, p."earningBalance"
       FROM "Profile" p
       WHERE p."userId" = ${userId}::uuid
         AND p."deletedAt" IS NULL
       FOR UPDATE
     `;
     const row = rows[0];
-    return row ? { balance: BigInt(row.balance) } : null;
+    return row
+      ? { balance: BigInt(row.balance), earningBalance: BigInt(row.earningBalance) }
+      : null;
   }
 
   // ---- Chống lặp ----

@@ -141,11 +141,12 @@ export class AdminWithdrawalService {
       throw WithdrawalCannotRejectException;
     }
 
-    const balanceAfter = await this.walletRepo.creditUserBalance({
+    // Hoàn về VÍ BÁN HÀNG — đúng chỗ đã trừ lúc tạo đơn (spec 014 FR-017).
+    const earningBalanceAfter = await this.walletRepo.creditUserEarningBalance({
       userId: rejected.publisherUserId,
       amount: rejected.amount,
     });
-    if (balanceAfter === null) {
+    if (earningBalanceAfter === null) {
       // Ví đã khoá ở trên nên không khớp dòng nào là bất biến vỡ.
       this.logger.error(`Withdrawal refund affected no row withdrawalId=${withdrawalId}`);
       throw new Error('Withdrawal refund affected no row');
@@ -158,17 +159,17 @@ export class AdminWithdrawalService {
       userId: rejected.publisherUserId,
       withdrawalRequestId: rejected.id,
       amount: rejected.amount,
-      balanceAfter,
+      balanceAfter: earningBalanceAfter,
       note: reason,
       createdById: adminUserId,
     });
 
     this.logger.log(
       `Withdrawal rejected withdrawalId=${rejected.id} adminUserId=${adminUserId} ` +
-        `amount=${rejected.amount} balanceAfter=${balanceAfter}`,
+        `amount=${rejected.amount} earningBalanceAfter=${earningBalanceAfter}`,
     );
 
-    return { ...this.toOutput(rejected), balanceAfter };
+    return { ...this.toOutput(rejected), earningBalanceAfter };
   }
 
   // ---- Helper ----
@@ -187,7 +188,7 @@ export class AdminWithdrawalService {
   }
 
   // Đọc lại kèm danh tính nhà phát hành, để câu trả lời của DUYỆT và ĐÁNH DẤU CHI có cùng
-  // hình dạng với một dòng trong danh sách. Đường TỪ CHỐI cố ý khác: nó trả balanceAfter vì
+  // hình dạng với một dòng trong danh sách. Đường TỪ CHỐI cố ý khác: nó trả earningBalanceAfter vì
   // có đổi số dư, và không cần khối publisher.
   private async reload(withdrawalId: string): Promise<AdminWithdrawalOutputType> {
     const found = await this.withdrawalRepo.findOneForAdmin(withdrawalId);

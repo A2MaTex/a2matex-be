@@ -4,6 +4,7 @@ import {
   isValidEntryShape,
   SystemAccountType,
   type SystemAccountTypeValue,
+  type UserWalletKindValue,
   type WalletDirectionValue,
   type WalletTransactionTypeValue,
 } from '../../shared/constants/wallet.constant.ts';
@@ -14,6 +15,9 @@ export type WalletTransactionRow = {
   direction: WalletDirectionValue;
   amount: bigint;
   balanceAfter: bigint;
+  // Không rỗng ở route này: lọc theo userId, mà userId có thì userWallet bắt buộc có
+  // (WalletTransaction_userWallet_check).
+  userWallet: UserWalletKindValue;
   orderId: string | null;
   topUpTransactionId: string | null;
   note: string | null;
@@ -25,6 +29,8 @@ export type WalletTransactionRow = {
 const ADMIN_LEDGER_SELECT = {
   id: true,
   userId: true,
+  // Rỗng với dòng của ví sàn — đó là cách đọc ra dòng này thuộc phía nào.
+  userWallet: true,
   systemAccount: true,
   type: true,
   direction: true,
@@ -42,6 +48,7 @@ const ADMIN_LEDGER_SELECT = {
 export type AdminLedgerRow = {
   id: string;
   userId: string | null;
+  userWallet: UserWalletKindValue | null;
   systemAccount: SystemAccountTypeValue | null;
   type: WalletTransactionTypeValue;
   direction: WalletDirectionValue;
@@ -64,6 +71,8 @@ export type WalletEntryInput = {
   amount: bigint;
   balanceAfter: bigint;
   userId?: string;
+  // Bắt buộc đi cùng userId, và chỉ đi cùng userId: một dòng chạm đúng một ví.
+  userWallet?: UserWalletKindValue;
   systemAccount?: SystemAccountTypeValue;
   orderId?: string;
   topUpTransactionId?: string;
@@ -89,7 +98,20 @@ export class WalletRepo {
   insertEntry(input: WalletEntryInput): Promise<{ id: string; createdAt: Date }> {
     // Bắt tổ hợp sai ở đây thay vì để accountKind_check bắt: lỗi ràng buộc Postgres nổi
     // lên thành 500 không nói được chỗ nào sai. Database vẫn là chốt chặn cuối.
-    const account = input.userId ? 'USER' : 'SYSTEM';
+    // Dòng của người dùng mang đích danh ví; dòng của ví sàn thì không có ví nào để mang.
+    // Kiểm CẢ HAI CHIỀU: thiếu userWallet mà có userId, và có userWallet mà thiếu userId.
+    // Bỏ chiều thứ hai thì dòng đó bị xếp nhầm thành 'SYSTEM', lọt qua đây, rồi chết ở
+    // WalletTransaction_userWallet_check thành lỗi 500 không tên — đúng thứ chốt chặn này
+    // sinh ra để tránh.
+    const hasUser = input.userId !== undefined;
+    const hasWallet = input.userWallet !== undefined;
+    if (hasUser !== hasWallet) {
+      throw new Error(
+        `Invalid wallet entry shape: userId and userWallet must be set together ` +
+          `(${input.type}/${input.direction}, userId=${hasUser}, userWallet=${hasWallet})`,
+      );
+    }
+    const account = hasUser ? (input.userWallet as UserWalletKindValue) : 'SYSTEM';
     if (!isValidEntryShape({ type: input.type, direction: input.direction, account })) {
       throw new Error(
         `Invalid wallet entry shape: ${input.type}/${input.direction}/${account}`,
@@ -103,6 +125,7 @@ export class WalletRepo {
         amount: input.amount,
         balanceAfter: input.balanceAfter,
         userId: input.userId ?? null,
+        userWallet: input.userWallet ?? null,
         systemAccount: input.systemAccount ?? null,
         orderId: input.orderId ?? null,
         topUpTransactionId: input.topUpTransactionId ?? null,
@@ -191,6 +214,39 @@ export class WalletRepo {
     return rows[0]?.balance ?? null;
   }
 
+  // Hai hàm dưới là bản song sinh của creditUserBalance/tryDebitUserBalance cho VÍ BÁN HÀNG.
+  // Cố ý tách hàm chứ không thêm tham số "ví nào" vào hàm cũ: chỗ gọi đọc ra ngay nó đang
+  // đụng ví nào, và không ai lỡ tay truyền thiếu rồi trừ nhầm ví.
+  async creditUserEarningBalance({
+    userId,
+    amount,
+  }: {
+    userId: string;
+    amount: bigint;
+  }): Promise<bigint | null> {
+    const rows = await this.prisma.profile.updateManyAndReturn({
+      where: { userId, deletedAt: null },
+      data: { earningBalance: { increment: amount } },
+      select: { earningBalance: true },
+    });
+    return rows[0]?.earningBalance ?? null;
+  }
+
+  async tryDebitUserEarningBalance({
+    userId,
+    amount,
+  }: {
+    userId: string;
+    amount: bigint;
+  }): Promise<bigint | null> {
+    const rows = await this.prisma.profile.updateManyAndReturn({
+      where: { userId, deletedAt: null, earningBalance: { gte: amount } },
+      data: { earningBalance: { decrement: amount } },
+      select: { earningBalance: true },
+    });
+    return rows[0]?.earningBalance ?? null;
+  }
+
   // ---- Quản trị viên: sổ cái toàn hệ thống (spec 013) ----
 
   // Ba bộ lọc độc lập, kết hợp bằng AND; bỏ trống nghĩa là không lọc theo tiêu chí đó.
@@ -234,8 +290,10 @@ export class WalletRepo {
     return { rows, totalItems };
   }
 
-  // Gộp theo loại và chiều. Người gọi xếp thành hai nhóm vào/ra và bảng phải TỰ CÂN:
-  // tổng vào trừ tổng ra bằng đúng số dư hiện tại.
+  // Gộp theo loại và chiều, TRÊN CẢ HAI VÍ. Người gọi xếp thành hai nhóm vào/ra và bảng
+  // phải TỰ CÂN — nhưng sau spec 014 nó cân với TỔNG hai ví, không phải với `balance`:
+  // một người có cả tiền nạp lẫn tiền bán hàng thì `totalIn − totalOut` = balance +
+  // earningBalance. Người gọi trả thêm `totalBalance` đúng vì lý do đó.
   findBalanceBreakdown(userId: string) {
     return this.prisma.walletTransaction.groupBy({
       by: ['type', 'direction'],
@@ -252,10 +310,15 @@ export class WalletRepo {
     fullName: string;
     email: string | null;
     balance: bigint;
+    earningBalance: bigint;
   } | null> {
     const row = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, email: true, profile: { select: { fullName: true, balance: true } } },
+      select: {
+        id: true,
+        email: true,
+        profile: { select: { fullName: true, balance: true, earningBalance: true } },
+      },
     });
     if (!row) return null;
     return {
@@ -263,6 +326,7 @@ export class WalletRepo {
       fullName: row.profile?.fullName ?? '',
       email: row.email,
       balance: row.profile?.balance ?? 0n,
+      earningBalance: row.profile?.earningBalance ?? 0n,
     };
   }
 
@@ -282,17 +346,34 @@ export class WalletRepo {
   // đáng kể, nhưng sẽ xấu dần. Khi chậm thì việc đúng là chạy định kỳ và lưu kết quả.
   async runReconciliation() {
     const [a, b, c, d, f, e] = await Promise.all([
+      // Sau spec 014 phải tách theo TỪNG VÍ: cộng dồn chung hai ví vẫn ra đúng tổng ngay cả
+      // khi một ví thừa đúng bằng ví kia thiếu — tức là che mất đúng loại lệch đáng sợ nhất.
+      // Mỗi dòng trả về chỉ đích danh ví nào của ai.
       this.prisma.$queryRaw<Record<string, unknown>[]>`
-        SELECT pr."userId", u.email, pr.balance::text AS balance,
-               COALESCE(SUM(CASE w.direction WHEN 'CREDIT' THEN w.amount ELSE -w.amount END),0)::text
-                 AS "fromLedger"
-        FROM "Profile" pr
-        JOIN "User" u ON u.id = pr."userId"
-        LEFT JOIN "WalletTransaction" w ON w."userId" = pr."userId"
-        WHERE pr."deletedAt" IS NULL
-        GROUP BY pr."userId", u.email, pr.balance
-        HAVING pr.balance <> COALESCE(
-          SUM(CASE w.direction WHEN 'CREDIT' THEN w.amount ELSE -w.amount END), 0)`,
+        SELECT t."userId", t.email, t.wallet, t.bal::text AS balance,
+               t.from_ledger::text AS "fromLedger"
+        FROM (
+          SELECT pr."userId", u.email, 'MAIN' AS wallet, pr.balance AS bal,
+                 COALESCE(SUM(CASE WHEN w."userWallet" = 'MAIN'
+                        THEN (CASE w.direction WHEN 'CREDIT' THEN w.amount ELSE -w.amount END)
+                        ELSE 0 END), 0) AS from_ledger
+          FROM "Profile" pr
+          JOIN "User" u ON u.id = pr."userId"
+          LEFT JOIN "WalletTransaction" w ON w."userId" = pr."userId"
+          WHERE pr."deletedAt" IS NULL
+          GROUP BY pr."userId", u.email, pr.balance
+          UNION ALL
+          SELECT pr."userId", u.email, 'EARNING' AS wallet, pr."earningBalance" AS bal,
+                 COALESCE(SUM(CASE WHEN w."userWallet" = 'EARNING'
+                        THEN (CASE w.direction WHEN 'CREDIT' THEN w.amount ELSE -w.amount END)
+                        ELSE 0 END), 0) AS from_ledger
+          FROM "Profile" pr
+          JOIN "User" u ON u.id = pr."userId"
+          LEFT JOIN "WalletTransaction" w ON w."userId" = pr."userId"
+          WHERE pr."deletedAt" IS NULL
+          GROUP BY pr."userId", u.email, pr."earningBalance"
+        ) t
+        WHERE t.bal <> t.from_ledger`,
       this.prisma.$queryRaw<Record<string, unknown>[]>`
         SELECT sa.type::text, sa.balance::text AS balance,
                COALESCE(SUM(CASE w.direction WHEN 'CREDIT' THEN w.amount ELSE -w.amount END),0)::text
@@ -335,7 +416,9 @@ export class WalletRepo {
           (SELECT COALESCE(SUM(amount),0) FROM "WithdrawalRequest"
             WHERE status = 'PAID'::"WithdrawalRequestStatus")::text AS paid_out,
           (SELECT COALESCE(SUM(balance),0) FROM "Profile"
-            WHERE "deletedAt" IS NULL)::text AS owed_to_users,
+            WHERE "deletedAt" IS NULL)::text AS owed_main,
+          (SELECT COALESCE(SUM("earningBalance"),0) FROM "Profile"
+            WHERE "deletedAt" IS NULL)::text AS owed_earning,
           (SELECT COALESCE(balance,0) FROM "SystemAccount"
             WHERE type = 'PLATFORM_REVENUE')::text AS platform_balance,
           (SELECT COALESCE(SUM(amount),0) FROM "WithdrawalRequest"
@@ -349,18 +432,25 @@ export class WalletRepo {
 
   // Chỉ bút toán thuộc ví của chính người này. Chân DEBIT của một lần ADMIN_GRANT nằm ở tài
   // khoản của sàn nên không lọt vào đây, và COMMISSION / ISSUED_CREDIT cũng vậy.
+  //
+  // Bộ lọc `wallet` không bắt buộc; bỏ trống thì trả cả hai ví. `where` dựng MỘT lần rồi
+  // dùng cho cả findMany lẫn count — phân trang phải tính trên tập ĐÃ lọc, lọc sau khi
+  // phân trang thì một trang chỉ nhìn thấy một phần dữ liệu (FR-029).
   async findManyByUserId({
     userId,
+    wallet,
     skip,
     take,
   }: {
     userId: string;
+    wallet?: UserWalletKindValue;
     skip: number;
     take: number;
   }): Promise<{ items: WalletTransactionRow[]; totalItems: number }> {
-    const [items, totalItems] = await Promise.all([
+    const where = { userId, ...(wallet ? { userWallet: wallet } : {}) };
+    const [rows, totalItems] = await Promise.all([
       this.prisma.walletTransaction.findMany({
-        where: { userId },
+        where,
         // createdAt một mình KHÔNG phải thứ tự toàn phần: cột mặc định now(), tức thời
         // điểm bắt đầu transaction, nên hai bút toán cùng mốc sẽ xếp tuỳ ý và client lật
         // trang có thể thấy trùng dòng hoặc sót dòng. Cùng quy ước với order.repo.ts:236.
@@ -373,14 +463,23 @@ export class WalletRepo {
           direction: true,
           amount: true,
           balanceAfter: true,
+          userWallet: true,
           orderId: true,
           topUpTransactionId: true,
           note: true,
           createdAt: true,
         },
       }),
-      this.prisma.walletTransaction.count({ where: { userId } }),
+      this.prisma.walletTransaction.count({ where }),
     ]);
+    // userId có thì userWallet bắt buộc có — database ép bằng WalletTransaction_userWallet_check.
+    // Rỗng ở đây là bất biến vỡ, không phải dữ liệu hợp lệ, nên ném thay vì trả ra null.
+    const items = rows.map((row) => {
+      if (row.userWallet === null) {
+        throw new Error(`Wallet entry has userId but no userWallet: ${row.id}`);
+      }
+      return { ...row, userWallet: row.userWallet };
+    });
     return { items, totalItems };
   }
 }

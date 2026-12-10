@@ -49,10 +49,14 @@ export const WithdrawalOutput = z.object({
 // z.input chứ không z.infer: zBigIntAsString() cho string SAU transform, service trả bigint.
 export type WithdrawalOutputType = z.input<typeof WithdrawalOutput>;
 
-// balanceAfter chỉ có ở hai đường làm đổi số dư; route đọc trả kèm sẽ gợi ý sai rằng đó là
-// số dư tại thời điểm tạo đơn.
+// Chỉ có ở hai đường làm đổi số dư; route đọc trả kèm sẽ gợi ý sai rằng đó là số dư tại
+// thời điểm tạo đơn.
+//
+// Tên có tiền tố "earning" là CỐ Ý (spec 014 FR-021): sau khi tách ví, một trường tên
+// `balanceAfter` trong response rút tiền sẽ bị đọc thành "số dư của bạn", trong khi nó là
+// số dư VÍ BÁN HÀNG. Đổi tên là chỗ duy nhất buộc phía giao diện phải nhìn lại.
 export const WithdrawalMutationOutput = WithdrawalOutput.extend({
-  balanceAfter: zBigIntAsString(),
+  earningBalanceAfter: zBigIntAsString(),
 });
 
 export type WithdrawalMutationOutputType = z.input<typeof WithdrawalMutationOutput>;

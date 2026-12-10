@@ -94,6 +94,8 @@ model Profile {
   updatedById    String?   @db.Uuid
   deletedById    String?   @db.Uuid
   balance        BigInt    @default(0)
+  /// Ví bán hàng: tiền kiếm được từ bán sản phẩm. Rút ra được; `balance` thì không.
+  earningBalance BigInt    @default(0)
   Static         Static?   @relation(fields: [avatarStaticId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   createdBy      User      @relation("ProfileCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction)
   deletedBy      User?     @relation("ProfileDeletedBy", fields: [deletedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -809,7 +811,8 @@ model WalletTransaction {
   direction           WalletDirection
   /// Luôn dương. Dấu nằm ở "direction", không nằm ở số tiền.
   amount              BigInt
-  /// Số dư của tài khoản ngay sau bút toán này. Lấy từ chính thao tác đã đổi số dư.
+  /// Số dư của ví nói ở `userWallet` ngay sau bút toán này — KHÔNG phải tổng hai ví.
+  /// Lấy từ chính thao tác đã đổi số dư.
   balanceAfter        BigInt
   orderId             String?               @db.Uuid
   topUpTransactionId  String?               @unique(map: "WalletTransaction_topUp_key", where: raw("(\"topUpTransactionId\" IS NOT NULL)")) @db.Uuid
@@ -819,6 +822,9 @@ model WalletTransaction {
   createdById         String?               @db.Uuid
   createdAt           DateTime              @default(now()) @db.Timestamptz(6)
   withdrawalRequestId String?               @db.Uuid
+  /// Ví nào bị chạm. Rỗng khi và chỉ khi dòng này thuộc ví sàn.
+  /// KHÔNG suy được từ `type`: dòng EARNING ghi trước ngày tách ví thuộc ví MAIN.
+  userWallet          UserWalletKind?
   createdBy           User?                 @relation("WalletTransactionCreatedBy", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction)
   order               Order?                @relation(fields: [orderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   account             SystemAccount?        @relation(fields: [systemAccount], references: [type], onDelete: NoAction, onUpdate: NoAction)
@@ -826,10 +832,11 @@ model WalletTransaction {
   user                User?                 @relation("WalletTransactionAccount", fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   withdrawalRequest   WithdrawalRequest?    @relation(fields: [withdrawalRequestId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@unique([orderId, type], map: "WalletTransaction_order_type_key", where: raw("(\"orderId\" IS NOT NULL)"))
+  @@unique([orderId, type, userWallet], map: "WalletTransaction_order_type_wallet_key", where: raw("(\"orderId\" IS NOT NULL AND \"userId\" IS NOT NULL)"))
+  @@unique([orderId, type], map: "WalletTransaction_order_type_system_key", where: raw("(\"orderId\" IS NOT NULL AND \"systemAccount\" IS NOT NULL)"))
   @@unique([transferId, direction], map: "WalletTransaction_transfer_leg_key", where: raw("(\"transferId\" IS NOT NULL)"))
   @@unique([withdrawalRequestId, type], map: "WalletTransaction_withdrawal_type_key", where: raw("(\"withdrawalRequestId\" IS NOT NULL)"))
-  @@index([userId, createdAt(sort: Desc)], where: raw("(\"userId\" IS NOT NULL)"))
+  @@index([userId, userWallet, createdAt(sort: Desc)], where: raw("(\"userId\" IS NOT NULL)"))
   @@index([systemAccount, createdAt(sort: Desc)], where: raw("(\"systemAccount\" IS NOT NULL)"))
 }
 
@@ -1021,6 +1028,11 @@ enum WithdrawalRequestStatus {
   REJECTED
   PAID
   CANCELLED
+}
+
+enum UserWalletKind {
+  MAIN
+  EARNING
 }
 
 enum WalletDirection {

@@ -1264,6 +1264,90 @@ mở `GET /api/v1/admin/users/:userId/wallet` xem tiền của nhà phát hành 
 2026-11-27, tiền mặt thật vào hệ thống là **36.000đ** trong khi tiền tự phát hành để thử nghiệm
 là **15.994.000đ**, nên phần lớn số dư trong ví nhà phát hành chưa từng có tiền thật đi vào.
 
+## B12. Tách ví mua hàng / ví bán hàng (spec 014)
+
+Sau spec này `Profile.balance` chỉ còn là **ví mua hàng** (tiền nạp, tiêu được, **không rút
+được**), và cột mới `Profile.earningBalance` là **ví bán hàng** (tiền bán được, tiêu được **và**
+rút được). Đơn rút tiền từ nay chỉ rút từ ví bán hàng.
+
+### B12.1 Hai việc PHẢI làm TRƯỚC khi merge
+
+**1. Dọn sạch đơn rút tiền đang treo.** Migration sẽ **tự dừng** nếu còn đơn `PENDING` hoặc
+`APPROVED`, và `migrate deploy` hỏng nghĩa là deploy dừng, container cũ vẫn chạy — hỏng an toàn.
+Nhưng đừng để nó dừng: duyệt hoặc từ chối hết trước.
+
+```sql
+SELECT id, "publisherUserId", amount, status FROM "WithdrawalRequest"
+ WHERE status IN ('PENDING','APPROVED');
+```
+
+Lý do kỹ thuật: tiền của các đơn đó **đã bị trừ khỏi ví cũ**. Nếu bị từ chối *sau* khi tách ví,
+nó sẽ hoàn vào **ví bán hàng** — tức là biến tiền nạp thành tiền rút được, đúng cái lỗ spec này
+sinh ra để bịt.
+
+**2. Báo phía giao diện — CÓ HAI chỗ phá hợp đồng, không phải một.**
+
+| Chỗ | Kiểu phá | Hậu quả nếu quên |
+|---|---|---|
+| `GET /profiles/me` thêm `earningBalance` | **Ngầm** | Giao diện cũ đọc `balance` làm "số dư của bạn" sẽ hiển thị **THIẾU** tiền của nhà phát hành, **không báo lỗi gì** |
+| 4 API rút tiền: `balanceAfter` → `earningBalanceAfter` | Không ảnh hưởng | Đã kiểm: giao diện chưa bao giờ đọc trường này |
+| `GET /admin/wallet-transactions` thêm `userWallet` | **Ràng buộc thứ tự** | Hợp đồng phía giao diện đòi key này phải CÓ MẶT |
+
+**THỨ TỰ DEPLOY BẮT BUỘC: backend TRƯỚC, giao diện SAU.** Lên ngược lại thì trang sổ cái quản
+trị viên vỡ vì thiếu `userWallet`.
+
+Thay đổi phía giao diện đã làm xong trong repo `a2matex-marketplace-fe` (chưa commit).
+
+### B12.1b Ràng buộc mới là NOT VALID — và phải giữ nguyên như vậy
+
+`WalletTransaction_accountKind_check` được thêm bằng `NOT VALID`. Đây không phải chỗ tiết kiệm
+thời gian, mà là điều kiện để migration chạy được:
+
+- Migration **không dời đồng nào**, nên tiền bán hàng cũ vẫn nằm ở ví mua hàng, và bước backfill
+  gắn nhãn `MAIN` cho **mọi** dòng cũ — kể cả `EARNING`, `WITHDRAWAL`, `WITHDRAWAL_REVERSAL`.
+- Nhưng bảng tổ hợp lại nói `EARNING` phải ở ví `EARNING`. Hai điều đó mâu thuẫn trên dữ liệu cũ.
+- Không có `NOT VALID`, Postgres quét toàn bảng lúc thêm ràng buộc và ném **23514** trên bất kỳ
+  database nào từng có một đơn bán hàng hoặc một lần rút tiền. Production chắc chắn rơi vào ca
+  này (xem B12.4). **Đã tái hiện được: chỉ một dòng `WITHDRAWAL` cũ là `migrate deploy` hỏng.**
+
+`NOT VALID` **vẫn ép đủ với mọi dòng ghi mới** — đã kiểm: dòng mới `WITHDRAWAL` vào ví mua hàng
+và `ADMIN_GRANT` vào ví bán hàng đều bị database từ chối.
+
+⚠️ **ĐỪNG chạy `ALTER TABLE ... VALIDATE CONSTRAINT`** cho ràng buộc này. Nó sẽ hỏng, vì đúng lý
+do trên. Dòng cũ được bảo lưu có chủ ý.
+
+Hệ quả khi đọc sổ cái: một dòng `EARNING` ghi **trước** ngày deploy sẽ hiện nhãn ví **MAIN**.
+Đó là sự thật, không phải lỗi dữ liệu — tiền đó thật sự đang nằm ở ví mua hàng.
+
+### B12.2 Không cần seed permission
+
+Spec này **không thêm route nào** — chỉ thêm trường, thêm một tham số lọc, đổi tên hai trường
+trả về. Khác spec 013, lần này **không phải chạy `seed-permissions`** và không có rủi ro 403.
+
+### B12.3 Sau khi deploy
+
+1. Mở bảng đối soát quản trị viên. Đẳng thức nay là
+   `tiền mặt + tự phát hành = ví mua + ví bán + ví sàn`, và response có thêm hai con số
+   `owedMain` / `owedEarning`.
+2. Phép kiểm (a) nay tính **riêng từng ví** — một dòng lệch sẽ chỉ đích danh ví nào của ai.
+3. Kiểm nhanh bằng SQL: mọi số dư cũ phải ở nguyên ví mua hàng.
+
+```sql
+SELECT count(*) AS phai_bang_0 FROM "WalletTransaction"
+ WHERE "userId" IS NOT NULL AND "userWallet" <> 'MAIN'
+   AND "createdAt" < '<thoi diem deploy>';
+SELECT SUM("earningBalance") AS vi_ban_ngay_sau_deploy FROM "Profile";  -- phải là 0
+```
+
+### B12.4 Một khoản đã chấp nhận mất
+
+Quyết định ngày 2026-12-09: **không chuyển đổi dữ liệu cũ**. Khoảng **13.400đ** tiền bán hàng
+của 3 đơn ngày 27/11 sẽ nằm ở ví mua hàng và **vĩnh viễn không rút được**. Vì `ADMIN_GRANT` chỉ
+cộng được vào ví mua hàng, **không có đường sửa trong hệ thống**. Đây là lựa chọn có chủ ý, đổi
+lấy việc migration không dời một đồng nào.
+
+---
+
 ## C. Sự cố thường gặp
 
 | Triệu chứng | Nguyên nhân thường gặp | Xử lý |

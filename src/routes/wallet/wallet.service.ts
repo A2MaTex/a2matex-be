@@ -4,9 +4,11 @@ import { Transactional } from '../../shared/decorators/transactional.decorator.t
 import { TransactionService } from '../../shared/services/transaction.service.ts';
 import {
   SystemAccountType,
+  UserWalletKind,
   WalletDirection,
   WalletTransactionType,
 } from '../../shared/constants/wallet.constant.ts';
+import type { UserWalletKindValue } from '../../shared/constants/wallet.constant.ts';
 import { getPagination } from '../../shared/utils/pagination.ts';
 import type {
   GetMyWalletTransactionsInputType,
@@ -60,12 +62,17 @@ export class WalletService {
       amount: input.amount,
       balanceAfter: input.balanceAfter,
       userId: input.userId,
+      userWallet: UserWalletKind.MAIN,
       topUpTransactionId: input.topUpTransactionId,
     });
   }
 
+  // Loại DUY NHẤT hợp lệ ở cả hai ví, nên `userWallet` đến từ lời gọi chứ không khoá cứng:
+  // một đơn trừ cả hai ví sẽ gọi hàm này hai lần, mỗi lần một ví. Chân nào bằng 0 thì
+  // isNoop nuốt, nên không sinh dòng rỗng và không đụng CHECK (amount > 0).
   async recordPurchase(input: {
     userId: string;
+    userWallet: UserWalletKindValue;
     orderId: string;
     amount: bigint;
     balanceAfter: bigint;
@@ -77,6 +84,7 @@ export class WalletService {
       amount: input.amount,
       balanceAfter: input.balanceAfter,
       userId: input.userId,
+      userWallet: input.userWallet,
       orderId: input.orderId,
     });
   }
@@ -94,6 +102,7 @@ export class WalletService {
       amount: input.amount,
       balanceAfter: input.balanceAfter,
       userId: input.userId,
+      userWallet: UserWalletKind.EARNING,
       orderId: input.orderId,
     });
   }
@@ -114,6 +123,7 @@ export class WalletService {
       amount: input.amount,
       balanceAfter: input.balanceAfter,
       userId: input.userId,
+      userWallet: UserWalletKind.EARNING,
       withdrawalRequestId: input.withdrawalRequestId,
     });
   }
@@ -137,6 +147,7 @@ export class WalletService {
       amount: input.amount,
       balanceAfter: input.balanceAfter,
       userId: input.userId,
+      userWallet: UserWalletKind.EARNING,
       withdrawalRequestId: input.withdrawalRequestId,
       note: input.note,
       createdById: input.createdById,
@@ -172,7 +183,12 @@ export class WalletService {
     query: GetMyWalletTransactionsInputType;
   }): Promise<GetMyWalletTransactionsOutputType> {
     const { page, pageSize, skip, take } = getPagination(query);
-    const { items, totalItems } = await this.walletRepo.findManyByUserId({ userId, skip, take });
+    const { items, totalItems } = await this.walletRepo.findManyByUserId({
+      userId,
+      wallet: query.wallet,
+      skip,
+      take,
+    });
 
     // Select của repo trả về đúng các cột của WalletTransactionOutput, không cần ánh xạ lại.
     return {
@@ -237,6 +253,9 @@ export class WalletService {
       amount: input.amount,
       balanceAfter: userBalanceAfter,
       userId: input.userId,
+      // Khoá cứng vào ví mua hàng: tiền sàn cho đi KHÔNG được thành tiền rút ra được.
+      // Database cũng ép điều này qua accountKind_check — đây là lớp thứ hai, không phải duy nhất.
+      userWallet: UserWalletKind.MAIN,
       transferId,
       note: input.note,
       createdById: input.createdById,

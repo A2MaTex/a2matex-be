@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  UserWalletKindSchema,
   WalletDirectionSchema,
   WalletTransactionTypeSchema,
 } from '../../entities/wallet-transaction.model.ts';
@@ -20,8 +21,12 @@ export const WalletTransactionOutput = z.object({
   id: z.uuid(),
   type: WalletTransactionTypeSchema,
   direction: WalletDirectionSchema,
+  // Ví nào bị chạm. Luôn có giá trị ở route này: lọc theo userId nên dòng của ví sàn
+  // (COMMISSION, ISSUED_CREDIT) không bao giờ lọt vào.
+  userWallet: UserWalletKindSchema,
   // Luôn dương; dấu nằm ở direction. Chuỗi thập phân vì trần giá vượt Number.MAX_SAFE_INTEGER.
   amount: zBigIntAsString(),
+  // Số dư của ví nói ở `userWallet`, KHÔNG phải tổng hai ví.
   balanceAfter: zBigIntAsString(),
   orderId: z.uuid().nullable(),
   topUpTransactionId: z.uuid().nullable(),
@@ -34,7 +39,11 @@ export type WalletTransactionOutputType = z.input<typeof WalletTransactionOutput
 
 // Không có tham số nào nhận id người dùng. Đó là cách FR-025 được thi hành ở tầng thiết kế
 // chứ không phải ở tầng kiểm tra: không có gì để kiểm vì không có gì để truyền.
-export const GetMyWalletTransactionsInput = Pagination.strict();
+// `wallet` không bắt buộc: bỏ trống thì trả biến động của CẢ HAI ví. Phân trang tính trên
+// tập đã lọc, nên lọc ở đây chứ không để phía giao diện tự lọc từng trang (FR-029).
+export const GetMyWalletTransactionsInput = Pagination.extend({
+  wallet: UserWalletKindSchema.optional(),
+}).strict();
 
 export type GetMyWalletTransactionsInputType = z.infer<typeof GetMyWalletTransactionsInput>;
 
@@ -143,6 +152,8 @@ export type GetAdminLedgerInputType = z.infer<typeof GetAdminLedgerInput>;
 export const AdminLedgerEntryOutput = z.object({
   id: z.uuid(),
   userId: z.uuid().nullable(),
+  // Rỗng khi và chỉ khi dòng này thuộc ví sàn — cách đọc ra dòng thuộc phía nào.
+  userWallet: UserWalletKindSchema.nullable(),
   systemAccount: z.string().nullable(),
   type: WalletTransactionTypeSchema,
   direction: WalletDirectionSchema,
@@ -175,15 +186,22 @@ const BreakdownRow = z.object({
   count: z.number(),
 });
 
-// totalIn − totalOut PHẢI bằng đúng balance. Một bảng dùng để quyết định chi tiền mà không
-// tự cân được thì không kiểm chứng được.
+// totalIn − totalOut PHẢI bằng đúng `totalBalance` (tổng hai ví), KHÔNG phải `balance`.
+// Sau spec 014 phần breakdown vẫn gộp cả hai ví, nên so với một ví là so lệch. Một bảng
+// dùng để quyết định chi tiền mà không tự cân được thì không kiểm chứng được.
 export const UserWalletOutput = z.object({
   user: z.object({
     userId: z.uuid(),
     fullName: z.string(),
     email: z.string().nullable(),
   }),
+  // Hai ví, hai con số: `balance` là ví mua hàng, `earningBalance` là ví bán hàng — cũng là
+  // ví DUY NHẤT rút ra tiền mặt được. Kiểu chuỗi theo quy ước nhánh sổ cái (khác /profiles/me).
   balance: zBigIntAsString(),
+  earningBalance: zBigIntAsString(),
+  // Tổng hai ví. Có mặt vì phần `breakdown` bên dưới gộp cả hai: `totalIn − totalOut` cân
+  // với con số NÀY, không cân với `balance` (xem comment ở wallet.repo.ts).
+  totalBalance: zBigIntAsString(),
   breakdown: z.object({
     in: z.array(BreakdownRow),
     out: z.array(BreakdownRow),
@@ -228,6 +246,9 @@ export const ReconciliationOutput = z.object({
     cashIn: zBigIntAsString(),
     issuedCredit: zBigIntAsString(),
     paidOut: zBigIntAsString(),
+    // Hai ví đứng riêng; owedToUsers là tổng của chúng và là vế đi vào đẳng thức.
+    owedMain: zBigIntAsString(),
+    owedEarning: zBigIntAsString(),
     owedToUsers: zBigIntAsString(),
     platformBalance: zBigIntAsString(),
     awaitingPayout: zBigIntAsString(),
