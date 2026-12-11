@@ -2,6 +2,7 @@ import { Body, Controller, Get, Inject, Param, Post, Put, Query } from '@nestjs/
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ZodResponse } from 'nestjs-zod';
 import { ActiveUser } from '../../shared/decorators/active-user.decorator.ts';
+import { GetDownloadUrlOutputDTO } from '../static/static.dto.ts';
 import { IsPublic } from '../../shared/decorators/auth.decorator.ts';
 import { MessageResDTO } from '../../shared/dtos/response.dto.ts';
 import {
@@ -28,6 +29,13 @@ export class LauncherReleaseController {
   @ZodResponse({ type: CurrentLauncherReleaseOutputDTO })
   getCurrent() {
     return this.launcherReleaseService.getCurrent();
+  }
+
+  @Get('current/download-url')
+  @IsPublic()
+  @ZodResponse({ type: GetDownloadUrlOutputDTO })
+  getCurrentDownloadUrl() {
+    return this.launcherReleaseService.getCurrentDownloadUrl();
   }
 
   @Get()
