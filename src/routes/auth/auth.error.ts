@@ -54,6 +54,15 @@ export const EmailOrUsernameNotFoundException = new UnprocessableEntityException
   },
 ]);
 
+// Login answers the same error for an unknown account and a wrong password,
+// so the response does not reveal which accounts exist (BR-06, MSG10).
+export const InvalidCredentialsException = new UnprocessableEntityException([
+  {
+    message: 'Error.InvalidCredentials',
+    path: 'password',
+  },
+]);
+
 // Auth token related errors
 export const RefreshTokenAlreadyUsedException = new UnauthorizedException(
   'Error.RefreshTokenAlreadyUsed',
