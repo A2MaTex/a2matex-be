@@ -58,6 +58,7 @@ import {
   InvalidPrefixException,
   InvalidStaticMultipartUploadContentTypeException,
   StaticNotFoundException,
+  IncompleteMultipartUploadException,
 } from '../errors/static.error.ts';
 import { UploadSessionStatus } from '../constants/storage.constant.ts';
 
@@ -249,10 +250,12 @@ export class StaticService {
     objectKey: string,
     expected: { size: number; contentType: string },
   ): Promise<void> {
-    const metadata = (await this.storageProvider.getMetadata(objectKey)) as {
-      ContentLength?: number;
-      ContentType?: string;
-    } | undefined;
+    const metadata = (await this.storageProvider.getMetadata(objectKey)) as
+      | {
+          ContentLength?: number;
+          ContentType?: string;
+        }
+      | undefined;
     const actualSize = Number(metadata?.ContentLength);
     const actualContentType = metadata?.ContentType;
     if (actualSize !== expected.size || actualContentType !== expected.contentType) {
@@ -473,11 +476,8 @@ export class StaticService {
         throw new NotFoundException('Session not found');
       }
       const listParts = await this.storageProvider.listParts(session.fileKey, session.uploadId);
-      if (listParts.length !== parts.length) {
-        await this.storageProvider.abortMultipartUpload(session.fileKey, session.uploadId);
-        await this.uploadSessionRepository.abortSession(session.id);
-        throw new Error('Invalid parts');
-      }
+      // The session stays open on a mismatch so the client can upload the missing parts.
+      this.assertMultipartUploadComplete({ expectedSize: Number(session.size), listParts, parts });
       await this.storageProvider.completeMultipartUpload(
         session.fileKey,
         session.uploadId,
@@ -502,6 +502,31 @@ export class StaticService {
         error instanceof Error ? error.stack : String(error),
       );
       throw error;
+    }
+  }
+
+  private assertMultipartUploadComplete({
+    expectedSize,
+    listParts,
+    parts,
+  }: {
+    expectedSize: number;
+    listParts: { PartNumber?: number; ETag?: string; Size?: number }[];
+    parts: CompleteMultipartUploadInputDTO['parts'];
+  }) {
+    const normalizeEtag = (etag: string | undefined) => (etag ?? '').replace(/"/g, '');
+    const stored = [...listParts].sort((a, b) => (a.PartNumber ?? 0) - (b.PartNumber ?? 0));
+
+    const storedSize = stored.reduce((total, part) => total + (part.Size ?? 0), 0);
+    const contiguous = stored.every((part, index) => part.PartNumber === index + 1);
+    const clientEtags = new Map(parts.map((part) => [part.partNumber, normalizeEtag(part.etag)]));
+    const clientMatches =
+      parts.length === stored.length &&
+      clientEtags.size === stored.length &&
+      stored.every((part) => clientEtags.get(part.PartNumber ?? 0) === normalizeEtag(part.ETag));
+
+    if (stored.length === 0 || !contiguous || storedSize !== expectedSize || !clientMatches) {
+      throw IncompleteMultipartUploadException;
     }
   }
 

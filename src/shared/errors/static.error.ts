@@ -49,3 +49,12 @@ export const InvalidStaticMultipartUploadContentTypeException = new Unprocessabl
 ]);
 
 export const StaticNotFoundException = new NotFoundException('Error.StaticNotFound');
+
+// The uploaded parts do not add up to the file announced when the upload started, or the
+// client's part list does not match what storage holds (DEF-024).
+export const IncompleteMultipartUploadException = new UnprocessableEntityException([
+  {
+    message: 'Error.IncompleteMultipartUpload',
+    path: 'parts',
+  },
+]);
