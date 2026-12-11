@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { NodeDefinitionCatalogContract } from '../node-catalog/node-definition.model.ts';
 import { ProjectNotFoundException } from '../project/project.error.ts';
+import type { ActivePermissionScope } from '../../shared/decorators/active-permission-scopes.decorator.ts';
+import { ProjectAccessPolicy } from '../../shared/services/project-access.policy.ts';
 import {
   WORKFLOW_NODE_DEFAULT_MAX_ATTEMPTS,
   WORKFLOW_NODE_DEFAULT_RETRY_DELAY_MS,
@@ -51,10 +53,26 @@ import { WorkflowCompilerRepo } from './workflow-compiler.repo.ts';
 export class WorkflowCompilerService {
   constructor(
     @Inject(WorkflowCompilerRepo) private readonly workflowCompilerRepo: WorkflowCompilerRepo,
+    @Inject(ProjectAccessPolicy) private readonly projectAccessPolicy: ProjectAccessPolicy,
   ) {}
 
-  async compileProjectDraft(projectId: string): Promise<CompileProjectDraftOutputType> {
-    const draft = await this.workflowCompilerRepo.getProjectDraft(projectId);
+  // The Runtime IR is the plaintext workflow, so only the project owner (or a user with
+  // unrestricted project access) may compile a draft (DEF-005 / DEF-041).
+  async compileProjectDraft({
+    projectId,
+    userId,
+    scopes,
+  }: {
+    projectId: string;
+    userId: string;
+    scopes: ActivePermissionScope[];
+  }): Promise<CompileProjectDraftOutputType> {
+    const access = await this.projectAccessPolicy.resolveReadAccess(userId, scopes);
+    if (!access) {
+      throw ProjectNotFoundException;
+    }
+
+    const draft = await this.workflowCompilerRepo.getProjectDraft({ projectId, access });
     if (!draft) {
       throw ProjectNotFoundException;
     }

@@ -1,6 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { NodeDefinitionStatus } from '../../generated/prisma/enums.ts';
 import { PrismaService } from '../../shared/services/prisma.service.ts';
+import {
+  buildProjectAccessWhere,
+  type ProjectAccess,
+} from '../../shared/models/project-access.model.ts';
 
 @Injectable()
 export class WorkflowCompilerRepo {
@@ -10,12 +14,12 @@ export class WorkflowCompilerRepo {
     return this.prismaService.getClient();
   }
 
-  getProjectDraft(projectId: string) {
+  getProjectDraft({ projectId, access }: { projectId: string; access: ProjectAccess }) {
     return this.prisma.projectDraft.findFirst({
       where: {
         projectId,
         deletedAt: null,
-        Project: { is: { deletedAt: null } },
+        Project: { is: buildProjectAccessWhere(access) },
       },
       select: {
         version: true,

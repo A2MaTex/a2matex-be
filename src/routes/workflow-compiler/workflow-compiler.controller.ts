@@ -1,13 +1,16 @@
 import { Controller, HttpCode, HttpStatus, Inject, Param, Post } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ZodResponse } from 'nestjs-zod';
-import { IsPublic } from '../../shared/decorators/auth.decorator.ts';
+import { ActivePermissionScopes } from '../../shared/decorators/active-permission-scopes.decorator.ts';
+import type { ActivePermissionScope } from '../../shared/decorators/active-permission-scopes.decorator.ts';
+import { ActiveUser } from '../../shared/decorators/active-user.decorator.ts';
 import CustomZodValidationPipe from '../../shared/pipes/custom-zod-validation.pipe.ts';
 import { ProjectIdParamDTO } from '../project/project.dto.ts';
 import { CompileProjectDraftOutputDTO } from './workflow-compiler.dto.ts';
 import { WorkflowCompilerService } from './workflow-compiler.service.ts';
 
 @ApiTags('Workflow Compiler')
+@ApiBearerAuth('access-token')
 @Controller('projects/:projectId/draft/compile')
 export class WorkflowCompilerController {
   constructor(
@@ -16,10 +19,17 @@ export class WorkflowCompilerController {
   ) {}
 
   @Post()
-  @IsPublic()
   @HttpCode(HttpStatus.OK)
   @ZodResponse({ type: CompileProjectDraftOutputDTO })
-  compile(@Param(new CustomZodValidationPipe(ProjectIdParamDTO)) params: ProjectIdParamDTO) {
-    return this.workflowCompilerService.compileProjectDraft(params.projectId);
+  compile(
+    @Param(new CustomZodValidationPipe(ProjectIdParamDTO)) params: ProjectIdParamDTO,
+    @ActiveUser('userId') userId: string,
+    @ActivePermissionScopes() scopes: ActivePermissionScope[],
+  ) {
+    return this.workflowCompilerService.compileProjectDraft({
+      projectId: params.projectId,
+      userId,
+      scopes,
+    });
   }
 }

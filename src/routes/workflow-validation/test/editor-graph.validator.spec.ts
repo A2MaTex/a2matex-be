@@ -11,6 +11,7 @@ import { BASIC_NODE_DEFINITIONS } from '../../node-catalog/definitions/basic-nod
 import { AndroidKeyCode } from '../../node-catalog/node-catalog.constant.ts';
 import type { WorkflowCompilerRepo } from '../../workflow-compiler/workflow-compiler.repo.ts';
 import { WorkflowCompilerService } from '../../workflow-compiler/workflow-compiler.service.ts';
+import type { ProjectAccessPolicy } from '../../../shared/services/project-access.policy.ts';
 import type { RuntimeIrType } from '../../workflow-compiler/workflow-compiler.model.ts';
 import {
   EDITOR_GRAPH_MAX_DIAGNOSTICS,
@@ -35,6 +36,10 @@ vi.mock('../../workflow-compiler/workflow-compiler.repo.ts', () => ({
   WorkflowCompilerRepo: class WorkflowCompilerRepo {},
 }));
 
+// The compiler acceptance tests exercise compilation, not project access control.
+const unrestrictedProjectAccess = {
+  resolveReadAccess: async () => ({ unrestricted: true }),
+} as unknown as ProjectAccessPolicy;
 const loopParity = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'loop-parity.json'), 'utf8'),
 ) as {
@@ -172,7 +177,8 @@ describe('publisher-message compiler acceptance', () => {
     };
     const result = await new WorkflowCompilerService(
       repository as unknown as WorkflowCompilerRepo,
-    ).compileProjectDraft('project');
+      unrestrictedProjectAccess,
+    ).compileProjectDraft({ projectId: 'project', userId: 'user', scopes: [null] });
     expect(result.success).toBe(true);
     expect(result.sourceDraftVersion).toBe(11);
     if (result.success && result.runtimeIr) {
@@ -271,7 +277,8 @@ describe('element query compiler acceptance', () => {
     };
     const result = await new WorkflowCompilerService(
       repository as unknown as WorkflowCompilerRepo,
-    ).compileProjectDraft('query-project');
+      unrestrictedProjectAccess,
+    ).compileProjectDraft({ projectId: 'query-project', userId: 'user', scopes: [null] });
     expect(result.success).toBe(true);
     expect(result.sourceDraftVersion).toBe(7);
     if (result.success) expect(result.runtimeIr).toEqual(elementQueryParity.runtimeIr.check);
@@ -339,7 +346,8 @@ describe('post-delay compiler acceptance', () => {
     };
     const result = await new WorkflowCompilerService(
       repository as unknown as WorkflowCompilerRepo,
-    ).compileProjectDraft('project');
+      unrestrictedProjectAccess,
+    ).compileProjectDraft({ projectId: 'project', userId: 'user', scopes: [null] });
     expect(result.success).toBe(true);
     expect(result.sourceDraftVersion).toBe(9);
     if (result.success) {
@@ -410,7 +418,8 @@ describe('controlled-loop acceptance', () => {
     };
     const result = await new WorkflowCompilerService(
       repository as unknown as WorkflowCompilerRepo,
-    ).compileProjectDraft('project');
+      unrestrictedProjectAccess,
+    ).compileProjectDraft({ projectId: 'project', userId: 'user', scopes: [null] });
     expect(result.success).toBe(true);
     expect(result.sourceDraftVersion).toBe(7);
     if (result.success) expect(result.runtimeIr.minimumRuntimeVersion).toBe('0.2.0');
