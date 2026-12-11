@@ -75,21 +75,21 @@ export const MAX_ANDROID_ELEMENT_WAIT_MS = 300_000;
 export const DEFAULT_ANDROID_CHECK_ELEMENT_TIMEOUT_MS =
   MAX_ANDROID_ELEMENT_WAIT_MS + DEFAULT_ANDROID_NODE_TIMEOUT_MS;
 
-export const ANDROID_FIND_ELEMENT_TYPE = 'android.find_element';
-export const ANDROID_FIND_ELEMENT_MIN_RUNTIME_VERSION = '0.4.0';
-export const DEFAULT_ANDROID_FIND_ELEMENT_TIMEOUT_MS =
+export const ANDROID_FIND_ITEM_TYPE = 'android.find_item';
+export const ANDROID_FIND_ITEM_MIN_RUNTIME_VERSION = '0.4.0';
+export const DEFAULT_ANDROID_FIND_ITEM_TIMEOUT_MS =
   MAX_ANDROID_ELEMENT_WAIT_MS + DEFAULT_ANDROID_NODE_TIMEOUT_MS;
 
-export const FindElementOperator = { EQ: 'EQ', CONTAINS: 'CONTAINS' } as const;
-export const FindElementDirection = {
+export const FindItemOperator = { EQ: 'EQ', CONTAINS: 'CONTAINS' } as const;
+export const FindItemDirection = {
   DOWN: 'DOWN',
   UP: 'UP',
   LEFT: 'LEFT',
   RIGHT: 'RIGHT',
 } as const;
-export const DEFAULT_FIND_ELEMENT_MATCH = FindElementOperator.CONTAINS;
-export const DEFAULT_FIND_ELEMENT_SEARCH = {
-  direction: FindElementDirection.DOWN,
+export const DEFAULT_FIND_ITEM_MATCH = FindItemOperator.CONTAINS;
+export const DEFAULT_FIND_ITEM_SEARCH = {
+  direction: FindItemDirection.DOWN,
   maxScrolls: 5,
   searchTimeoutMs: 30_000,
   distancePercent: 100,

@@ -1,4 +1,4 @@
-import { FindElementConfigContract } from '../find-element.model.ts';
+import { FindItemConfigContract } from '../find-item.model.ts';
 import { WorkflowNodeDefinition } from '../../workflow-validation/workflow-validation.model.ts';
 import { readFileSync } from 'node:fs';
 import { BASIC_NODE_DEFINITIONS } from '../definitions/basic-node-definitions.ts';
@@ -9,8 +9,8 @@ import {
   DEFAULT_ANDROID_CHECK_ELEMENT_TIMEOUT_MS,
   MAX_ANDROID_ELEMENT_WAIT_MS,
   ANDROID_ELEMENT_QUERY_MIN_RUNTIME_VERSION,
-  DEFAULT_FIND_ELEMENT_MATCH,
-  DEFAULT_FIND_ELEMENT_SEARCH,
+  DEFAULT_FIND_ITEM_MATCH,
+  DEFAULT_FIND_ITEM_SEARCH,
 } from '../node-catalog.constant.ts';
 import {
   NodeDefinitionCatalogContract,
@@ -309,16 +309,16 @@ describe('NodeDefinitionContract', () => {
   });
 });
 
-describe('Find Element simple contract', () => {
-  const definition = BASIC_NODE_DEFINITIONS.find(({ type }) => type === 'android.find_element')!;
+describe('Find Item simple contract', () => {
+  const definition = BASIC_NODE_DEFINITIONS.find(({ type }) => type === 'android.find_item')!;
   const fixture = JSON.parse(
     readFileSync(
-      new URL('../../workflow-validation/test/fixtures/find-element-parity.json', import.meta.url),
+      new URL('../../workflow-validation/test/fixtures/find-item-parity.json', import.meta.url),
       'utf8',
     ),
   );
   const config = () =>
-    FindElementConfigContract.parse(structuredClone(fixture.graphs.base.nodes[1].config));
+    FindItemConfigContract.parse(structuredClone(fixture.graphs.base.nodes[1].config));
 
   it('publishes static inputs and exact defaults while retaining metadata and version conventions', () => {
     expect(definition).toMatchObject({
@@ -343,14 +343,12 @@ describe('Find Element simple contract', () => {
       default: 'CONTAINS',
     });
     const search = definition.configSchema.properties.search;
-    expect(search.default).toEqual(DEFAULT_FIND_ELEMENT_SEARCH);
-    expect({ match: DEFAULT_FIND_ELEMENT_MATCH, search: DEFAULT_FIND_ELEMENT_SEARCH }).toEqual(
-      config(),
-    );
+    expect(search.default).toEqual(DEFAULT_FIND_ITEM_SEARCH);
+    expect({ match: DEFAULT_FIND_ITEM_MATCH, search: DEFAULT_FIND_ITEM_SEARCH }).toEqual(config());
     const properties = search.properties as Record<string, { default: unknown }>;
     expect(
       Object.fromEntries(Object.entries(properties).map(([key, value]) => [key, value.default])),
-    ).toEqual(DEFAULT_FIND_ELEMENT_SEARCH);
+    ).toEqual(DEFAULT_FIND_ITEM_SEARCH);
     expect(properties).not.toHaveProperty('gestureArea');
     for (const field of ['configSchema', 'inputSchema', 'outputSchema', 'editorHints'] as const) {
       const broken = { ...structuredClone(definition), [field]: {} };
@@ -390,21 +388,21 @@ describe('Find Element simple contract', () => {
       { ...config(), search: { ...config().search, durationMs: 60001 } },
       { ...config(), search: { ...config().search, settleMs: null } },
     ])
-      expect(FindElementConfigContract.safeParse(value).success).toBe(false);
-    expect(FindElementConfigContract.parse(config())).toEqual(fixture.graphs.base.nodes[1].config);
+      expect(FindItemConfigContract.safeParse(value).success).toBe(false);
+    expect(FindItemConfigContract.parse(config())).toEqual(fixture.graphs.base.nodes[1].config);
   });
 
   it('preserves zero values and publisher search tuning without extra quotas', () => {
     const value = config();
     Object.assign(value.search, { maxScrolls: 0, settleMs: 0, distancePercent: 1 });
-    expect(FindElementConfigContract.parse(value)).toEqual(value);
+    expect(FindItemConfigContract.parse(value)).toEqual(value);
     Object.assign(value.search, {
       maxScrolls: 1000,
       searchTimeoutMs: 600000,
       settleMs: 60000,
       distancePercent: 100,
     });
-    expect(FindElementConfigContract.parse(value)).toEqual(value);
+    expect(FindItemConfigContract.parse(value)).toEqual(value);
   });
 });
 

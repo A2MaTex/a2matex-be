@@ -15,10 +15,10 @@ import {
   SwitchDynamicInputsContract,
 } from '../../node-catalog/node-definition.model.ts';
 import {
-  ANDROID_FIND_ELEMENT_TYPE,
+  ANDROID_FIND_ITEM_TYPE,
   SwitchOperator,
 } from '../../node-catalog/node-catalog.constant.ts';
-import { isFindElementInputValid } from '../../node-catalog/find-element.model.ts';
+import { isFindItemInputValid } from '../../node-catalog/find-item.model.ts';
 
 type InputSchema = NonNullable<WorkflowNodeDefinitionType['inputSchema']>;
 type WorkflowBindingKindValue = (typeof WorkflowBindingKind)[keyof typeof WorkflowBindingKind];
@@ -73,7 +73,7 @@ export function validateNodeBindings(
     const targeting = definition.editorHints?.targeting;
     const mode = targeting?.modes.find(({ mode }) => mode === node.config.targetMode);
     if (targeting && !mode) return;
-    const isFind = node.type === ANDROID_FIND_ELEMENT_TYPE;
+    const isFind = node.type === ANDROID_FIND_ITEM_TYPE;
     const inputSchema = mode?.bindingSchema ?? definition.inputSchema;
     const isSet = node.type === 'flow.set_variable';
     const isWait = node.type === 'flow.wait_variable';
@@ -153,7 +153,7 @@ export function validateNodeBindings(
         if (!isSet && !isSwitch && input && !isNodeFieldValueValid(parsed.data.value, input)) {
           report(field);
         }
-        if (isFind && !isFindElementInputValid(parsed.data.value)) report(field);
+        if (isFind && !isFindItemInputValid(parsed.data.value)) report(field);
         if (isSwitch) {
           types.set(field, typeof parsed.data.value);
         }
