@@ -35,6 +35,15 @@ export const PublicProductMediaOutput = z.object({
   altText: z.string().nullable(),
 });
 
+// Codes ride the approved release's compiled build; name, description and isSensitive are read
+// live from the catalogue. A code with no catalogue row keeps its place and counts as sensitive.
+export const PublicProductCapabilityOutput = z.object({
+  code: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  isSensitive: z.boolean(),
+});
+
 export const PublicProductMinimumSubscriptionOffer = z.object({
   priceAmount: zBigIntAsString(),
   durationDays: z.number().int(),
@@ -58,6 +67,10 @@ export const PublicProductDetailOutput = PublicProductSummaryOutput.extend({
   description: z.string(),
   usageInstructions: z.string().nullable(),
   offers: z.array(ProductOfferOutput),
+  requiredCapabilities: z.array(PublicProductCapabilityOutput),
+  // An empty list is not enough to call a Product harmless: a release whose capability data
+  // cannot be read answers with an empty list and this flag set.
+  requiredCapabilitiesUnknown: z.boolean(),
 });
 
 // Same page size as every other list; the cap is the one addition a public route needs.

@@ -42,9 +42,18 @@ type PublicProductRow = {
   media: ProductMediaRow[] | null;
 };
 
+type PublicProductCapabilityRow = {
+  code: string;
+  name: string;
+  description: string | null;
+  isSensitive: boolean;
+};
+
 type PublicProductDetailRow = PublicProductRow & {
   description: string;
   usageInstructions: string | null;
+  requiredCapabilities: PublicProductCapabilityRow[];
+  requiredCapabilitiesUnknown: boolean;
 };
 
 // Text comes from the Submission snapshot, so the Marketplace still shows what Admin
@@ -81,10 +90,40 @@ const SUMMARY_COLUMNS = Prisma.sql`
   ) AS "media"
 `;
 
+// Capabilities belong to Detail alone: the shared source feeds the count and the list too, and
+// neither carries this field. jsonb_array_elements_text raises on a non-array, so the guard is
+// what keeps a malformed release from answering 500. A code with no Capability row keeps its
+// place and counts as sensitive — dropping it would read as "this Product is harmless".
 const DETAIL_COLUMNS = Prisma.sql`
   ${SUMMARY_COLUMNS},
   s."productSnapshot"->>'description' AS "description",
-  s."productSnapshot"->>'usageInstructions' AS "usageInstructions"
+  s."productSnapshot"->>'usageInstructions' AS "usageInstructions",
+  COALESCE((
+    SELECT jsonb_agg(
+             jsonb_build_object(
+               'code', rc.code,
+               'name', COALESCE(c.name, rc.code),
+               'description', c.description,
+               'isSensitive', COALESCE(c."isSensitive", true)
+             )
+             ORDER BY rc.code
+           )
+    FROM "WorkflowRevision" wr
+    CROSS JOIN LATERAL jsonb_array_elements_text(
+      CASE
+        WHEN jsonb_typeof(wr."runtimeIr"->'requiredCapabilities') = 'array'
+        THEN wr."runtimeIr"->'requiredCapabilities'
+        ELSE '[]'::jsonb
+      END
+    ) AS rc(code)
+    LEFT JOIN "Capability" c ON c.code = rc.code AND c."deletedAt" IS NULL
+    WHERE wr.id = s."workflowRevisionId"
+  ), '[]'::jsonb) AS "requiredCapabilities",
+  COALESCE((
+    SELECT jsonb_typeof(wr."runtimeIr"->'requiredCapabilities') IS DISTINCT FROM 'array'
+    FROM "WorkflowRevision" wr
+    WHERE wr.id = s."workflowRevisionId"
+  ), true) AS "requiredCapabilitiesUnknown"
 `;
 
 // A card needs the icon and the cover; the gallery is unbounded, so a list page must not
@@ -245,6 +284,8 @@ export class MarketplaceProductRepo {
       description: row.description,
       usageInstructions: row.usageInstructions,
       offers,
+      requiredCapabilities: row.requiredCapabilities,
+      requiredCapabilitiesUnknown: row.requiredCapabilitiesUnknown,
     };
   }
 
