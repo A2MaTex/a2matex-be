@@ -108,7 +108,7 @@ describe('NodeCatalogService', () => {
   });
 });
 
-describe('Find Element catalog compatibility', () => {
+describe('Find Item catalog compatibility', () => {
   it('excludes it from 0.3.0 without changing the filtered hash', async () => {
     const definitions = BASIC_NODE_DEFINITIONS.map((node) =>
       storedDefinition(node.type, node.minimumRuntimeVersion),
@@ -117,12 +117,15 @@ describe('Find Element catalog compatibility', () => {
     const service = new NodeCatalogService({ getActiveCatalog } as unknown as NodeCatalogRepo);
     const old = await service.getCatalog({ runtimeVersion: '0.3.0' });
     const next = await service.getCatalog({ runtimeVersion: '0.4.0' });
-    expect(old.nodes.some(({ type }) => type === 'android.find_element')).toBe(false);
-    expect(next.nodes.find(({ type }) => type === 'android.find_element')).toBeDefined();
+    expect(old.nodes.some(({ type }) => type === 'android.find_item')).toBe(false);
+    expect(next.nodes.find(({ type }) => type === 'android.find_item')).toMatchObject({
+      name: 'Find Item',
+      runtimeHandler: 'android.find_item',
+    });
     expect(GetNodeCatalogOutput.safeParse(next).success).toBe(true);
     expect(next.catalogHash).not.toBe(old.catalogHash);
     getActiveCatalog.mockResolvedValue(
-      definitions.filter(({ type }) => type !== 'android.find_element'),
+      definitions.filter(({ type }) => type !== 'android.find_item'),
     );
     expect((await service.getCatalog({ runtimeVersion: '0.3.0' })).catalogHash).toBe(
       old.catalogHash,

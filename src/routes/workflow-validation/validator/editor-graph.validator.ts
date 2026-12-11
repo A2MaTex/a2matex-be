@@ -18,11 +18,11 @@ import { validateNodeTargeting } from './node-targeting.validator.ts';
 import { validateNodeBindings } from './node-binding.validator.ts';
 import { SWITCH_TYPE, validateSwitches } from './switch.validator.ts';
 import {
-  ANDROID_FIND_ELEMENT_TYPE,
+  ANDROID_FIND_ITEM_TYPE,
   NodeErrorPolicy,
   NodeOutputPort,
 } from '../../node-catalog/node-catalog.constant.ts';
-import { validateFindElementConfig } from './find-element.validator.ts';
+import { validateFindItemConfig } from './find-item.validator.ts';
 
 type IndexedEdge = EditorGraphType['edges'][number] & { index: number };
 
@@ -384,8 +384,8 @@ export function validateEditorGraphCatalog(
       );
       return;
     }
-    if (node.type === ANDROID_FIND_ELEMENT_TYPE) {
-      errors.push(...validateFindElementConfig(node, index));
+    if (node.type === ANDROID_FIND_ITEM_TYPE) {
+      errors.push(...validateFindItemConfig(node, index));
     } else if (node.type !== SWITCH_TYPE) {
       errors.push(...validateNodeTargeting(node, index, definition));
     }

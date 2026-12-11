@@ -1,14 +1,14 @@
 import { z } from 'zod';
 import {
-  FindElementDirection,
-  FindElementOperator,
+  FindItemDirection,
+  FindItemOperator,
   MAX_SWIPE_DURATION_MS,
 } from './node-catalog.constant.ts';
 
-export const FindElementConfigContract = z.strictObject({
-  match: z.enum(FindElementOperator),
+export const FindItemConfigContract = z.strictObject({
+  match: z.enum(FindItemOperator),
   search: z.strictObject({
-    direction: z.enum(FindElementDirection),
+    direction: z.enum(FindItemDirection),
     maxScrolls: z.number().int().min(0),
     searchTimeoutMs: z.number().int().positive(),
     distancePercent: z.number().int().min(1).max(100),
@@ -19,6 +19,6 @@ export const FindElementConfigContract = z.strictObject({
 
 // Shared by both static inputs. Preserve Android's exact ID and Unicode keyword;
 // reject lone surrogates so the compiled JSON can be consumed identically by Go.
-export function isFindElementInputValid(value: string | number | boolean): boolean {
+export function isFindItemInputValid(value: string | number | boolean): boolean {
   return typeof value === 'string' && value.length > 0 && !/[\uD800-\uDFFF]/u.test(value);
 }

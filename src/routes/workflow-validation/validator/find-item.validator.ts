@@ -1,4 +1,4 @@
-import { FindElementConfigContract } from '../../node-catalog/find-element.model.ts';
+import { FindItemConfigContract } from '../../node-catalog/find-item.model.ts';
 import {
   WORKFLOW_VALIDATION_DIAGNOSTIC_MESSAGES,
   WorkflowValidationDiagnosticCode,
@@ -8,8 +8,8 @@ import type {
   WorkflowValidationDiagnosticType,
 } from '../workflow-validation.model.ts';
 
-export function validateFindElementConfig(node: EditorGraphType['nodes'][number], index: number) {
-  const parsed = FindElementConfigContract.safeParse(node.config);
+export function validateFindItemConfig(node: EditorGraphType['nodes'][number], index: number) {
+  const parsed = FindItemConfigContract.safeParse(node.config);
   if (parsed.success) return [];
   const diagnostics: WorkflowValidationDiagnosticType[] = parsed.error.issues.map(({ path }) => ({
     code: WorkflowValidationDiagnosticCode.NODE_CONFIG_INVALID,

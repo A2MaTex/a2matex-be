@@ -1060,8 +1060,8 @@ describe('validateEditorGraph', () => {
   });
 });
 
-const findElementParity = JSON.parse(
-  fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'find-element-parity.json'), 'utf8'),
+const findItemParity = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'find-item-parity.json'), 'utf8'),
 ) as {
   inputSchema: unknown;
   graphs: Record<string, EditorGraphType>;
@@ -1076,7 +1076,7 @@ const findElementParity = JSON.parse(
 
 function patchFindExample(
   value: object,
-  edits: NonNullable<(typeof findElementParity)['cases'][number]['patches']>,
+  edits: NonNullable<(typeof findItemParity)['cases'][number]['patches']>,
 ) {
   for (const edit of edits) {
     let parent = value as Record<string | number, unknown>;
@@ -1087,14 +1087,14 @@ function patchFindExample(
   }
 }
 
-describe('Find Element compiler and binding acceptance', () => {
+describe('Find Item compiler and binding acceptance', () => {
   const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);
-  it.each(findElementParity.cases)('$id', (fixture) => {
-    const graph = structuredClone(findElementParity.graphs[fixture.graph]);
+  it.each(findItemParity.cases)('$id', (fixture) => {
+    const graph = structuredClone(findItemParity.graphs[fixture.graph]);
     patchFindExample(graph, fixture.patches ?? []);
     const result = compiler.compileWorkflow(
       graph,
-      findElementParity.inputSchema,
+      findItemParity.inputSchema,
       BASIC_NODE_DEFINITIONS,
     );
     if (fixture.expectedDiagnostics) {
@@ -1106,7 +1106,7 @@ describe('Find Element compiler and binding acceptance', () => {
     }
     expect(result.success).toBe(true);
     if (!result.success) return;
-    const expected = structuredClone(findElementParity.runtimeIr[fixture.graph]);
+    const expected = structuredClone(findItemParity.runtimeIr[fixture.graph]);
     const changes = (fixture.patches ?? []).map((edit) => ({
       ...edit,
       path: edit.path.map((key) => (key === 'bindings' ? 'inputs' : key)),
@@ -1125,7 +1125,7 @@ describe('Find Element compiler and binding acceptance', () => {
   });
 
   it('preserves valid Unicode without a Find-specific string quota', () => {
-    const graph = structuredClone(findElementParity.graphs.base);
+    const graph = structuredClone(findItemParity.graphs.base);
     for (const [value, valid] of [
       ['ế'.repeat(1365) + 'a', true],
       ['ế'.repeat(5000), true],
@@ -1134,7 +1134,7 @@ describe('Find Element compiler and binding acceptance', () => {
       graph.nodes[1].bindings.keyword = { kind: 'LITERAL', value };
       const result = compiler.compileWorkflow(
         graph,
-        findElementParity.inputSchema,
+        findItemParity.inputSchema,
         BASIC_NODE_DEFINITIONS,
       );
       expect(result.success).toBe(valid);
@@ -1156,11 +1156,11 @@ describe('Find Element compiler and binding acceptance', () => {
         { kind: 'GLOBAL_VARIABLE', name: 'selection' },
         { kind: 'NODE_OUTPUT', nodeId: 'producer', field: 'text' },
       ]) {
-        const graph = structuredClone(findElementParity.graphs.producer);
+        const graph = structuredClone(findItemParity.graphs.producer);
         graph.nodes[2].bindings[field] = binding;
         const result = compiler.compileWorkflow(
           graph,
-          findElementParity.inputSchema,
+          findItemParity.inputSchema,
           BASIC_NODE_DEFINITIONS,
         );
         expect(result.success).toBe(true);
@@ -1175,9 +1175,9 @@ describe('Find Element compiler and binding acceptance', () => {
           );
       }
     }
-    const optional = { ...(findElementParity.inputSchema as object), required: [] };
+    const optional = { ...(findItemParity.inputSchema as object), required: [] };
     expect(
-      compiler.compileWorkflow(findElementParity.graphs.base, optional, BASIC_NODE_DEFINITIONS)
+      compiler.compileWorkflow(findItemParity.graphs.base, optional, BASIC_NODE_DEFINITIONS)
         .success,
     ).toBe(false);
     const wrongSchema = {
@@ -1187,10 +1187,10 @@ describe('Find Element compiler and binding acceptance', () => {
       additionalProperties: false,
     };
     expect(
-      compiler.compileWorkflow(findElementParity.graphs.base, wrongSchema, BASIC_NODE_DEFINITIONS)
+      compiler.compileWorkflow(findItemParity.graphs.base, wrongSchema, BASIC_NODE_DEFINITIONS)
         .success,
     ).toBe(false);
-    const wrongOutput = structuredClone(findElementParity.graphs.producer);
+    const wrongOutput = structuredClone(findItemParity.graphs.producer);
     wrongOutput.nodes[1].type = 'android.check_element';
     wrongOutput.nodes[2].bindings.keyword = {
       kind: 'NODE_OUTPUT',
@@ -1198,13 +1198,13 @@ describe('Find Element compiler and binding acceptance', () => {
       field: 'exists',
     };
     expect(
-      compiler.compileWorkflow(wrongOutput, findElementParity.inputSchema, BASIC_NODE_DEFINITIONS)
+      compiler.compileWorkflow(wrongOutput, findItemParity.inputSchema, BASIC_NODE_DEFINITIONS)
         .success,
     ).toBe(false);
   });
 
   it('rejects a later producer and accepts Find coordinates for targeting', () => {
-    const graph = structuredClone(findElementParity.graphs.producer);
+    const graph = structuredClone(findItemParity.graphs.producer);
     graph.nodes[1].bindings = { selector_id: { kind: 'LITERAL', value: 'com.example:id/title' } };
     graph.nodes[2].bindings.keyword = { kind: 'NODE_OUTPUT', nodeId: 'producer', field: 'text' };
     graph.edges = [
@@ -1214,12 +1214,12 @@ describe('Find Element compiler and binding acceptance', () => {
     ];
     const later = compiler.compileWorkflow(
       graph,
-      findElementParity.inputSchema,
+      findItemParity.inputSchema,
       BASIC_NODE_DEFINITIONS,
     );
     expect(later.success).toBe(false);
     expect(later.validation.errors.map(({ code }) => code)).toEqual(['NODE_VALUE_BINDING_INVALID']);
-    const dynamic = structuredClone(findElementParity.graphs.base);
+    const dynamic = structuredClone(findItemParity.graphs.base);
     dynamic.nodes.splice(2, 0, {
       id: 'tap',
       type: 'android.tap',
@@ -1240,7 +1240,7 @@ describe('Find Element compiler and binding acceptance', () => {
     });
     const result = compiler.compileWorkflow(
       dynamic,
-      findElementParity.inputSchema,
+      findItemParity.inputSchema,
       BASIC_NODE_DEFINITIONS,
     );
     expect(result.success).toBe(true);
@@ -1248,14 +1248,14 @@ describe('Find Element compiler and binding acceptance', () => {
   });
 
   it('preserves simple Find config and common settings through frozen compilation and hashing', () => {
-    const graph = structuredClone(findElementParity.graphs.base);
+    const graph = structuredClone(findItemParity.graphs.base);
     Object.assign(graph.nodes[1], {
       postDelayMs: 25,
       messages: { success: 'Đã tìm thấy' },
       retryPolicy: { maxAttempts: 1, delayMs: 10 },
     });
     const definitions = structuredClone(BASIC_NODE_DEFINITIONS);
-    const findDefinition = definitions.find(({ type }) => type === 'android.find_element')!;
+    const findDefinition = definitions.find(({ type }) => type === 'android.find_item')!;
     findDefinition.defaultTimeoutMs = 60000;
     findDefinition.inputSchema.properties.containerResourceId.description =
       'Choose the list container';
@@ -1263,7 +1263,7 @@ describe('Find Element compiler and binding acceptance', () => {
       draft: {
         version: 1,
         editorGraph: graph,
-        inputSchema: findElementParity.inputSchema as Prisma.JsonObject,
+        inputSchema: findItemParity.inputSchema as Prisma.JsonObject,
         validationSummary: {},
         contentHash: 'a'.repeat(64),
       },
@@ -1281,7 +1281,7 @@ describe('Find Element compiler and binding acceptance', () => {
         capabilities: capabilityCodes,
       }),
     );
-    const current = compiler.compileWorkflow(graph, findElementParity.inputSchema, definitions);
+    const current = compiler.compileWorkflow(graph, findItemParity.inputSchema, definitions);
     const result = compiler.compileWorkflow(
       frozen.editorGraph,
       frozen.inputSchema,
@@ -1295,7 +1295,7 @@ describe('Find Element compiler and binding acceptance', () => {
       source: frozen,
       runtimeIr: result.runtimeIr,
     });
-    definitions.find(({ type }) => type === 'android.find_element')!.description =
+    definitions.find(({ type }) => type === 'android.find_item')!.description =
       'Changed mutable catalog';
     expect(
       finalizeWorkflowRevisionContentHash({ source: frozen, runtimeIr: result.runtimeIr }),

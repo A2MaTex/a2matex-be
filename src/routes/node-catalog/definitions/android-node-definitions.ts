@@ -12,13 +12,13 @@ import {
   NodeCapability,
   NodeCategory,
   NodeOutputPort,
-  ANDROID_FIND_ELEMENT_MIN_RUNTIME_VERSION,
-  ANDROID_FIND_ELEMENT_TYPE,
-  DEFAULT_ANDROID_FIND_ELEMENT_TIMEOUT_MS,
-  DEFAULT_FIND_ELEMENT_MATCH,
-  DEFAULT_FIND_ELEMENT_SEARCH,
-  FindElementDirection,
-  FindElementOperator,
+  ANDROID_FIND_ITEM_MIN_RUNTIME_VERSION,
+  ANDROID_FIND_ITEM_TYPE,
+  DEFAULT_ANDROID_FIND_ITEM_TIMEOUT_MS,
+  DEFAULT_FIND_ITEM_MATCH,
+  DEFAULT_FIND_ITEM_SEARCH,
+  FindItemDirection,
+  FindItemOperator,
 } from '../node-catalog.constant.ts';
 import type { NodeDefinitionType } from '../node-definition.model.ts';
 import { WorkflowBindingKind } from '../../../shared/constants/workflow-validation.constant.ts';
@@ -68,44 +68,44 @@ const HOLD_DURATION_FIELD = {
   minimum: 1,
 } as const;
 
-const FIND_ELEMENT_CONFIG_SCHEMA: NodeDefinitionType['configSchema'] = {
+const FIND_ITEM_CONFIG_SCHEMA: NodeDefinitionType['configSchema'] = {
   type: 'object',
   properties: {
     match: {
       type: 'string',
-      enum: Object.values(FindElementOperator),
-      default: DEFAULT_FIND_ELEMENT_MATCH,
+      enum: Object.values(FindItemOperator),
+      default: DEFAULT_FIND_ITEM_MATCH,
     },
     search: {
       type: 'object',
       properties: {
         direction: {
           type: 'string',
-          enum: Object.values(FindElementDirection),
-          default: DEFAULT_FIND_ELEMENT_SEARCH.direction,
+          enum: Object.values(FindItemDirection),
+          default: DEFAULT_FIND_ITEM_SEARCH.direction,
         },
         maxScrolls: {
           type: 'integer',
           minimum: 0,
-          default: DEFAULT_FIND_ELEMENT_SEARCH.maxScrolls,
+          default: DEFAULT_FIND_ITEM_SEARCH.maxScrolls,
         },
         searchTimeoutMs: {
           type: 'integer',
           minimum: 1,
-          default: DEFAULT_FIND_ELEMENT_SEARCH.searchTimeoutMs,
+          default: DEFAULT_FIND_ITEM_SEARCH.searchTimeoutMs,
         },
         distancePercent: {
           type: 'integer',
           minimum: 1,
           maximum: 100,
-          default: DEFAULT_FIND_ELEMENT_SEARCH.distancePercent,
+          default: DEFAULT_FIND_ITEM_SEARCH.distancePercent,
         },
-        durationMs: { ...SWIPE_DURATION_FIELD, default: DEFAULT_FIND_ELEMENT_SEARCH.durationMs },
-        settleMs: { type: 'integer', minimum: 0, default: DEFAULT_FIND_ELEMENT_SEARCH.settleMs },
+        durationMs: { ...SWIPE_DURATION_FIELD, default: DEFAULT_FIND_ITEM_SEARCH.durationMs },
+        settleMs: { type: 'integer', minimum: 0, default: DEFAULT_FIND_ITEM_SEARCH.settleMs },
       },
-      required: Object.keys(DEFAULT_FIND_ELEMENT_SEARCH),
+      required: Object.keys(DEFAULT_FIND_ITEM_SEARCH),
       additionalProperties: false,
-      default: DEFAULT_FIND_ELEMENT_SEARCH,
+      default: DEFAULT_FIND_ITEM_SEARCH,
     },
   },
   required: ['match', 'search'],
@@ -453,15 +453,15 @@ export const ANDROID_NODE_DEFINITIONS: NodeDefinitionType[] = [
     capabilities: DEVICE_CONTROL_CAPABILITY,
   },
   {
-    type: ANDROID_FIND_ELEMENT_TYPE,
-    name: 'Find Element',
+    type: ANDROID_FIND_ITEM_TYPE,
+    name: 'Find Item',
     description:
-      'Find the first element matching text or content description inside a container, optionally scrolling.',
+      'Find an item by keyword within a selected area, scrolling if needed. Return its position for the next action.',
     category: NodeCategory.ANDROID,
-    runtimeHandler: ANDROID_FIND_ELEMENT_TYPE,
-    minimumRuntimeVersion: ANDROID_FIND_ELEMENT_MIN_RUNTIME_VERSION,
-    defaultTimeoutMs: DEFAULT_ANDROID_FIND_ELEMENT_TIMEOUT_MS,
-    configSchema: FIND_ELEMENT_CONFIG_SCHEMA,
+    runtimeHandler: ANDROID_FIND_ITEM_TYPE,
+    minimumRuntimeVersion: ANDROID_FIND_ITEM_MIN_RUNTIME_VERSION,
+    defaultTimeoutMs: DEFAULT_ANDROID_FIND_ITEM_TIMEOUT_MS,
+    configSchema: FIND_ITEM_CONFIG_SCHEMA,
     inputSchema: {
       type: 'object',
       properties: {

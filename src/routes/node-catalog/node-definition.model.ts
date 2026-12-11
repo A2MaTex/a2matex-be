@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
-  ANDROID_FIND_ELEMENT_TYPE,
-  ANDROID_FIND_ELEMENT_MIN_RUNTIME_VERSION,
+  ANDROID_FIND_ITEM_TYPE,
+  ANDROID_FIND_ITEM_MIN_RUNTIME_VERSION,
   MAX_NODE_TIMEOUT_MS,
   NODE_CAPABILITY_CODE_MAX_LENGTH,
   NODE_CAPABILITY_CODE_PATTERN,
@@ -122,7 +122,7 @@ const WorkflowBindingKindContract = z.enum([
   WorkflowBindingKind.GLOBAL_VARIABLE,
 ]);
 
-export function validateFindElementDefinition(
+export function validateFindItemDefinition(
   definition: {
     type: string;
     inputSchema?: z.infer<typeof NodeInputObjectSchema>;
@@ -130,7 +130,7 @@ export function validateFindElementDefinition(
   },
   ctx: z.RefinementCtx,
 ) {
-  if (definition.type !== ANDROID_FIND_ELEMENT_TYPE) return;
+  if (definition.type !== ANDROID_FIND_ITEM_TYPE) return;
   const inputs = definition.inputSchema;
   const fields = ['containerResourceId', 'keyword'];
   if (
@@ -147,7 +147,7 @@ export function validateFindElementDefinition(
   ) {
     ctx.addIssue({
       code: 'custom',
-      message: 'Find Element requires static containerResourceId and keyword string inputs',
+      message: 'Find Item requires static containerResourceId and keyword string inputs',
       path: ['inputSchema'],
     });
   }
@@ -158,14 +158,14 @@ export function validateFindElementDefinition(
   ) {
     ctx.addIssue({
       code: 'custom',
-      message: 'Find Element must support its scalar binding kinds',
+      message: 'Find Item must support its scalar binding kinds',
       path: ['editorHints', 'bindingKinds'],
     });
   }
   if (definition.editorHints.targeting !== undefined) {
     ctx.addIssue({
       code: 'custom',
-      message: 'Find Element does not use action targeting modes',
+      message: 'Find Item does not use action targeting modes',
       path: ['editorHints', 'targeting'],
     });
   }
@@ -277,24 +277,24 @@ export const NodeDefinitionContract = z
   })
   .strict()
   .superRefine((definition, ctx) => {
-    if (definition.type === ANDROID_FIND_ELEMENT_TYPE) {
-      validateFindElementDefinition(definition, ctx);
-      if (definition.runtimeHandler !== ANDROID_FIND_ELEMENT_TYPE) {
+    if (definition.type === ANDROID_FIND_ITEM_TYPE) {
+      validateFindItemDefinition(definition, ctx);
+      if (definition.runtimeHandler !== ANDROID_FIND_ITEM_TYPE) {
         ctx.addIssue({
           code: 'custom',
-          message: 'Find Element requires its supported handler',
+          message: 'Find Item requires its supported handler',
           path: ['runtimeHandler'],
         });
       }
       if (
         !isRuntimeVersionCompatible(
           definition.minimumRuntimeVersion,
-          ANDROID_FIND_ELEMENT_MIN_RUNTIME_VERSION,
+          ANDROID_FIND_ITEM_MIN_RUNTIME_VERSION,
         )
       ) {
         ctx.addIssue({
           code: 'custom',
-          message: 'Find Element requires its supported Runtime version',
+          message: 'Find Item requires its supported Runtime version',
           path: ['minimumRuntimeVersion'],
         });
       }
