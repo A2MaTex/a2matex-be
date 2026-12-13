@@ -17,6 +17,7 @@ import { AccessTokenPayloadCreate } from '../../shared/types/jwt.type.js';
 import {
   EmailAlreadyExistsException,
   EmailNotFoundException,
+  InvalidCredentialsException,
   AccountBlockedException,
   FailedToSendOTPException,
   InvalidOTPException,
@@ -36,7 +37,6 @@ import {
 } from './auth.model.ts';
 import { isNotFoundPrismaError, isUniqueConstraintPrismaError } from '../../shared/utils/prisma.ts';
 import { generateOTP } from '../../shared/utils/utils.ts';
-import { InvalidPasswordException } from '../../shared/types/error.type.ts';
 
 @Injectable()
 export class AuthService {
@@ -154,7 +154,7 @@ export class AuthService {
       account: body.account,
     });
     if (!user) {
-      throw EmailNotFoundException;
+      throw InvalidCredentialsException;
     }
     if (user.status === UserStatus.BANNED) {
       throw AccountBlockedException;
@@ -162,7 +162,7 @@ export class AuthService {
 
     const isPasswordMatch = await this.hashingService.compare(body.password, user.password);
     if (!isPasswordMatch) {
-      throw InvalidPasswordException;
+      throw InvalidCredentialsException;
     }
 
     const device = await this.authRepository.createDevice({
