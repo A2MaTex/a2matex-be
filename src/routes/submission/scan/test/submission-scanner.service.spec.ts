@@ -15,7 +15,8 @@ import type { WorkflowRevisionNodeDefinition } from '../../../workflow-revision/
 import { WorkflowCompilerService } from '../../../workflow-compiler/workflow-compiler.service.ts';
 import type { ScanTarget } from '../../submission.repo.ts';
 import { SubmissionScannerService } from '../submission-scanner.service.ts';
-
+import { createCipheriv, createDecipheriv, createHash } from 'node:crypto';
+import { inflateRawSync } from 'node:zlib';
 vi.mock('../../../workflow-compiler/workflow-compiler.repo.ts', () => ({
   WorkflowCompilerRepo: class WorkflowCompilerRepo {},
 }));
@@ -708,5 +709,101 @@ describe('SubmissionScannerService', () => {
         ),
       ).toThrow();
     });
+  });
+});
+
+const httpParity = JSON.parse(
+  readFileSync(
+    new URL('../../../workflow-validation/test/fixtures/call-api-parity.json', import.meta.url),
+    'utf8',
+  ),
+);
+
+// Read the real in-memory ZIP directory; no artifact/file fetch or ZIP dependency needed.
+function packageEntries(bytes: Buffer): Map<string, Buffer> {
+  const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  let offset = bytes.readUInt32LE(end + 16);
+  const result = new Map<string, Buffer>();
+  for (let i = 0; i < bytes.readUInt16LE(end + 10); i++) {
+    const nameSize = bytes.readUInt16LE(offset + 28),
+      extra = bytes.readUInt16LE(offset + 30),
+      comment = bytes.readUInt16LE(offset + 32);
+    const name = bytes.subarray(offset + 46, offset + 46 + nameSize).toString('utf8');
+    const local = bytes.readUInt32LE(offset + 42);
+    const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
+    const data = bytes.subarray(start, start + bytes.readUInt32LE(offset + 20));
+    result.set(name, bytes.readUInt16LE(offset + 10) === 8 ? inflateRawSync(data) : data);
+    offset += 46 + nameSize + extra + comment;
+  }
+  return result;
+}
+
+describe('T33 Call API encrypted-package handoff', () => {
+  it('preserves requirements and exact typed templates in AES-GCM/ZIP, and rejects tampering before crypto', async () => {
+    const compiler = new WorkflowCompilerService({} as never);
+    const result = compiler.compileWorkflow(
+      httpParity.editorGraph,
+      httpParity.inputSchema,
+      BASIC_NODE_DEFINITIONS,
+    );
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    const key = Buffer.alloc(32, 7),
+      nonce = Buffer.alloc(12, 8);
+    const encrypt = vi.fn(async (plaintext: Buffer) => {
+      const cipher = createCipheriv('aes-256-gcm', key, nonce);
+      return {
+        ciphertext: Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]),
+        nonce,
+      };
+    });
+    const keys = {
+      generate: vi.fn(() => ({ wrappedKey: Buffer.alloc(48), keyNonce: Buffer.alloc(12) })),
+      withKey: vi.fn(
+        async (
+          _id: string,
+          _wrapped: Buffer,
+          _nonce: Buffer,
+          operation: (key: Buffer) => Promise<unknown>,
+        ) => operation(key),
+      ),
+      encrypt,
+    };
+    const service = new ProductReleasePackageService(keys as unknown as KeyService);
+    const input: BuildPackageInput = {
+      productId: PRODUCT_ID,
+      releaseId: REVISION_ID,
+      version: '1.0.0',
+      minimumLauncherVersion: '0.1.0',
+      minimumRuntimeVersion: '0.4.0',
+      runtimeIr: result.runtimeIr as unknown as BuildPackageInput['runtimeIr'],
+      inputSchema: httpParity.inputSchema,
+    };
+    const built = await service.buildPackage(input);
+    const entries = packageEntries(built.packageBuffer);
+    expect([...entries.keys()]).toEqual(['manifest.json', 'workflow.enc', 'input-schema.json']);
+    const manifest = JSON.parse(entries.get('manifest.json')!.toString('utf8'));
+    expect(manifest.networkRequirements).toEqual(result.runtimeIr.networkRequirements);
+    expect(manifest.workflow.sha256).toBe(
+      createHash('sha256').update(entries.get('workflow.enc')!).digest('hex'),
+    );
+    const ciphertext = entries.get('workflow.enc')!,
+      decipher = createDecipheriv('aes-256-gcm', key, nonce);
+    decipher.setAuthTag(ciphertext.subarray(-16));
+    const plaintext = Buffer.concat([
+      decipher.update(ciphertext.subarray(0, -16)),
+      decipher.final(),
+    ]);
+    expect(JSON.parse(plaintext.toString('utf8'))).toEqual(result.runtimeIr);
+    expect(built.packageHash).toBe(createHash('sha256').update(built.packageBuffer).digest('hex'));
+    const tampered = structuredClone(input);
+    tampered.runtimeIr.networkRequirements!.destinations[0].uploadsArtifacts = true;
+    await expect(service.buildPackage(tampered)).rejects.toThrow();
+    const lowerVersion = structuredClone(input);
+    lowerVersion.minimumRuntimeVersion = '0.1.0';
+    await expect(service.buildPackage(lowerVersion)).rejects.toThrow();
+    expect(encrypt).toHaveBeenCalledTimes(1);
+    expect(manifest).not.toHaveProperty('headers');
+    expect(manifest).not.toHaveProperty('bindings');
   });
 });

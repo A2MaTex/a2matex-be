@@ -49,6 +49,12 @@ export const CAPABILITY_DEFINITIONS = CapabilityDefinitionCatalogContract.parse(
     description: 'Allows a workflow to capture the visible Android device screen.',
     isSensitive: true,
   },
+  {
+    code: NodeCapability.NETWORK_HTTP_REQUEST,
+    name: 'External Network Access',
+    description: 'Allows a workflow to send external HTTPS requests and upload managed evidence.',
+    isSensitive: true,
+  },
 ]);
 
 export type CapabilityDefinitionType = z.infer<typeof CapabilityDefinitionContract>;

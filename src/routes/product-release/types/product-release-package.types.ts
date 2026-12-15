@@ -1,3 +1,5 @@
+import type { NetworkRequirementsType } from '../../node-catalog/call-api.model.ts';
+
 export interface ProductReleaseManifest {
   productId: string;
   releaseId: string;
@@ -22,6 +24,7 @@ export interface ProductReleaseManifest {
   };
 
   requiredCapabilities: string[];
+  networkRequirements?: NetworkRequirementsType;
 }
 
 export interface BuildPackageInput {
@@ -36,6 +39,7 @@ export interface BuildPackageInput {
   runtimeIr: {
     entryNodeId: string;
     requiredCapabilities: string[];
+    networkRequirements?: NetworkRequirementsType;
     [key: string]: unknown;
   };
 

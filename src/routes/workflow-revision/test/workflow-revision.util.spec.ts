@@ -14,7 +14,9 @@ import {
   prepareWorkflowRevisionSourceSnapshot,
   requireAssetFreeWorkflow,
 } from '../workflow-revision.util.ts';
-
+import { readFileSync } from 'node:fs';
+import { BASIC_NODE_DEFINITIONS } from '../../node-catalog/definitions/basic-node-definitions.ts';
+import { WorkflowCompilerService } from '../../workflow-compiler/workflow-compiler.service.ts';
 function draft(overrides: Partial<LockedWorkflowRevisionDraft> = {}): LockedWorkflowRevisionDraft {
   return {
     version: 3,
@@ -202,5 +204,92 @@ describe('Workflow Revision utilities', () => {
         }),
       ).toThrow(WorkflowRevisionPayloadTooLargeException);
     });
+  });
+});
+
+const httpParity = JSON.parse(
+  readFileSync(
+    new URL('../../workflow-validation/test/fixtures/call-api-parity.json', import.meta.url),
+    'utf8',
+  ),
+);
+
+describe('T33 frozen external-network requirements', () => {
+  it('merges origins, preserves upload disclosure and hashes frozen requirements independently of live changes', () => {
+    const compiler = new WorkflowCompilerService({} as never);
+    const definitions = structuredClone(BASIC_NODE_DEFINITIONS);
+    const graph = structuredClone(httpParity.editorGraph);
+    const request = graph.nodes[2];
+    const second = structuredClone(request);
+    second.id = 'upload';
+    second.config.body = {
+      type: 'MULTIPART',
+      fields: [{ name: 'shot', type: 'ARTIFACT', inputKey: 'artifact' }],
+      artifactRetention: 'KEEP',
+    };
+    second.bindings = {
+      requestPath: { kind: 'LITERAL', value: '/upload' },
+      token: request.bindings.token,
+      tagOne: request.bindings.tagOne,
+      tagTwo: request.bindings.tagTwo,
+      batch: request.bindings.batch,
+      artifact: { kind: 'NODE_OUTPUT', nodeId: 'shot', field: 'artifactId' },
+    };
+    graph.nodes.splice(3, 0, second);
+    graph.edges[2].targetNodeId = 'upload';
+    graph.edges.push({
+      id: 'e4',
+      sourceNodeId: 'upload',
+      sourcePort: 'success',
+      targetNodeId: 'end',
+    });
+    const frozenDefinitions = definitions.map(({ capabilities, ...fields }) => ({
+      ...fields,
+      contentHash: 'a'.repeat(64),
+      NodeDefinitionCapability: capabilities.map((code) => ({ Capability: { code } })),
+    }));
+    const source = prepareWorkflowRevisionSourceSnapshot({
+      draft: draft({ editorGraph: graph, inputSchema: httpParity.inputSchema }),
+      definitions: frozenDefinitions,
+    });
+    expect(source.capabilityManifest).toMatchObject({
+      networkRequirements: {
+        schemaVersion: 1,
+        destinations: [{ origin: 'https://api.example.com', uploadsArtifacts: true }],
+      },
+    });
+    const result = compiler.compileWorkflow(source.editorGraph, source.inputSchema, definitions);
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.runtimeIr.networkRequirements).toEqual(
+      source.capabilityManifest.networkRequirements,
+    );
+    const before = finalizeWorkflowRevisionContentHash({
+      source,
+      runtimeIr: result.runtimeIr as unknown as Prisma.JsonObject,
+    });
+    definitions.find((n) => n.type === 'network.http.request')!.description = 'Later catalog edit';
+    expect(
+      finalizeWorkflowRevisionContentHash({
+        source,
+        runtimeIr: result.runtimeIr as unknown as Prisma.JsonObject,
+      }),
+    ).toBe(before);
+    const changed = structuredClone(source);
+    (changed.capabilityManifest.networkRequirements as Prisma.JsonObject).schemaVersion = 2;
+    expect(
+      finalizeWorkflowRevisionContentHash({
+        source: changed,
+        runtimeIr: result.runtimeIr as unknown as Prisma.JsonObject,
+      }),
+    ).not.toBe(before);
+    const malformed = structuredClone(graph);
+    malformed.nodes[2].config.origin = 'not an origin';
+    const invalidSource = prepareWorkflowRevisionSourceSnapshot({
+      draft: draft({ editorGraph: malformed }),
+      definitions: frozenDefinitions,
+    });
+    expect(invalidSource.editorGraph).toEqual(malformed);
+    expect(invalidSource.capabilityManifest).not.toHaveProperty('networkRequirements');
   });
 });

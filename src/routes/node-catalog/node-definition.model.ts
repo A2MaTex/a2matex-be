@@ -16,9 +16,15 @@ import {
   NodeCategory,
   NodeOutputPort,
   STRICT_SEMANTIC_VERSION_PATTERN,
+  CALL_API_TYPE,
+  CALL_API_MIN_RUNTIME_VERSION,
+  CALL_API_BINDING_KEYS_FROM,
+  CALL_API_MAX_ARTIFACT_BYTES,
+  CALL_API_MAX_RESPONSE_TEXT_BYTES,
 } from './node-catalog.constant.ts';
 import { WorkflowBindingKind } from '../../shared/constants/workflow-validation.constant.ts';
-import { isRuntimeVersionCompatible } from './node-catalog.util.ts';
+import { canonicalJson, isRuntimeVersionCompatible } from './node-catalog.util.ts';
+import { CALL_API_CONFIG_SCHEMA } from './call-api.model.ts';
 
 const NodeFieldSchema = z.record(z.string(), z.json());
 const TARGET_BINDING_FIELD_NAME_PATTERN = /^[a-z][a-zA-Z0-9_]*$/;
@@ -213,6 +219,81 @@ export const SwitchDynamicInputsContract = z
   })
   .strict();
 
+const CallApiDynamicInputs = z.strictObject({
+  requestValue: z.strictObject({
+    bindingKeysFrom: z
+      .array(z.string())
+      .refine((keys) => canonicalJson(keys) === canonicalJson(CALL_API_BINDING_KEYS_FROM)),
+    bindingKinds: SetVariableBindingKindsContract,
+  }),
+});
+
+export function validateCallApiDefinition(
+  definition: {
+    type: string;
+    configSchema: z.infer<typeof NodeObjectSchema>;
+    inputSchema?: z.infer<typeof NodeInputObjectSchema>;
+    outputSchema?: z.infer<typeof NodeObjectSchema>;
+    outputPorts: z.infer<typeof NodeOutputPortsContract>;
+    editorHints: { bindingKinds?: string[]; targeting?: unknown };
+  },
+  ctx: z.RefinementCtx,
+) {
+  if (definition.type !== CALL_API_TYPE) return;
+  const input = definition.inputSchema;
+  const outputs = {
+    statusCode: { type: 'integer', minimum: 200, maximum: 599 },
+    httpOk: { type: 'boolean' },
+    responseText: { type: 'string', maxLength: CALL_API_MAX_RESPONSE_TEXT_BYTES },
+    responseTruncated: { type: 'boolean' },
+    uploadedBytes: { type: 'integer', minimum: 0, maximum: CALL_API_MAX_ARTIFACT_BYTES },
+  };
+  const expectedInput = { requestPath: { type: 'string', minLength: 1 } };
+  if (
+    !input ||
+    canonicalJson(input.properties) !== canonicalJson(expectedInput) ||
+    canonicalJson(input.required) !== '["requestPath"]' ||
+    !CallApiDynamicInputs.safeParse(input.dynamicInputs).success
+  )
+    ctx.addIssue({
+      code: 'custom',
+      path: ['inputSchema'],
+      message: 'Call API requires its static path and dynamic request-value contract',
+    });
+  if (
+    !definition.outputSchema ||
+    canonicalJson(definition.outputSchema.properties) !== canonicalJson(outputs) ||
+    canonicalJson(definition.outputSchema.required) !== canonicalJson(Object.keys(outputs))
+  )
+    ctx.addIssue({
+      code: 'custom',
+      path: ['outputSchema'],
+      message: 'Call API requires its five supported outputs',
+    });
+  if (canonicalJson(definition.configSchema) !== canonicalJson(CALL_API_CONFIG_SCHEMA))
+    ctx.addIssue({
+      code: 'custom',
+      path: ['configSchema'],
+      message: 'Call API requires its supported config metadata',
+    });
+  if (
+    definition.editorHints.targeting ||
+    canonicalJson([...(definition.editorHints.bindingKinds ?? [])].sort()) !==
+      canonicalJson(Object.values(WorkflowBindingKind).sort())
+  )
+    ctx.addIssue({
+      code: 'custom',
+      path: ['editorHints'],
+      message: 'Call API requires its scalar binding kinds',
+    });
+  if (canonicalJson(definition.outputPorts) !== canonicalJson({ ports: ['success', 'error'] }))
+    ctx.addIssue({
+      code: 'custom',
+      path: ['outputPorts'],
+      message: 'Call API requires success and error ports',
+    });
+}
+
 export const NodeTargetingContract = z
   .object({
     modes: z.array(TargetModeDefinition).min(1),
@@ -277,6 +358,21 @@ export const NodeDefinitionContract = z
   })
   .strict()
   .superRefine((definition, ctx) => {
+    validateCallApiDefinition(definition, ctx);
+    if (
+      definition.type === CALL_API_TYPE &&
+      (definition.runtimeHandler !== CALL_API_TYPE ||
+        !isRuntimeVersionCompatible(
+          definition.minimumRuntimeVersion,
+          CALL_API_MIN_RUNTIME_VERSION,
+        ) ||
+        canonicalJson(definition.capabilities) !== canonicalJson([CALL_API_TYPE]))
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['runtimeHandler'],
+        message: 'Call API requires its supported handler, version and external capability',
+      });
     if (definition.type === ANDROID_FIND_ITEM_TYPE) {
       validateFindItemDefinition(definition, ctx);
       if (definition.runtimeHandler !== ANDROID_FIND_ITEM_TYPE) {

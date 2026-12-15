@@ -1,5 +1,6 @@
 import type { Prisma } from '../../generated/prisma/client.ts';
 import { canonicalJson, sha256Hex } from '../node-catalog/node-catalog.util.ts';
+import { deriveNetworkRequirements } from '../node-catalog/call-api.model.ts';
 import {
   WORKFLOW_REVISION_CAPABILITY_MANIFEST_VERSION,
   WORKFLOW_REVISION_HASH_VERSION,
@@ -123,9 +124,19 @@ export function prepareWorkflowRevisionSourceSnapshot({
     }))
     .sort((left, right) => (left.type < right.type ? -1 : left.type > right.type ? 1 : 0));
 
+  const rawNodes = Array.isArray(editorGraph.nodes) ? editorGraph.nodes : [];
+  const nodes = rawNodes.filter(
+    (node): node is Prisma.JsonObject & { type: string } =>
+      node !== null &&
+      typeof node === 'object' &&
+      !Array.isArray(node) &&
+      typeof node.type === 'string',
+  );
+  const networkRequirements = deriveNetworkRequirements(nodes, frozenDefinitions);
   const capabilityManifest = {
     schemaVersion: WORKFLOW_REVISION_CAPABILITY_MANIFEST_VERSION,
     capabilities: deriveRequiredCapabilities(editorGraph, frozenDefinitions),
+    ...(networkRequirements ? { networkRequirements } : {}),
   };
   const nodeDefinitionManifest = {
     schemaVersion: WORKFLOW_REVISION_NODE_MANIFEST_VERSION,

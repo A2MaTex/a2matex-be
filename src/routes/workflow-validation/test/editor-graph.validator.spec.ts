@@ -1,3 +1,5 @@
+import dns from 'node:dns';
+import childProcess from 'node:child_process';
 import type { Prisma } from '../../../generated/prisma/client.ts';
 import { sha256Hex } from '../../node-catalog/node-catalog.util.ts';
 import {
@@ -30,7 +32,7 @@ import {
   type WorkflowValidationOutputType,
 } from '../workflow-validation.model.ts';
 import type { WorkflowNodeDefinitionType } from '../workflow-validation.model.ts';
-
+import { RuntimeIr } from '../../workflow-compiler/workflow-compiler.model.ts';
 vi.mock('../../workflow-compiler/workflow-compiler.repo.ts', () => ({
   WorkflowCompilerRepo: class WorkflowCompilerRepo {},
 }));
@@ -1370,5 +1372,163 @@ describe('T26 dynamic targeting parity', () => {
     const upgraded = compiler.compileWorkflow(vector.editorGraph, vector.inputSchema, higher);
     expect(upgraded.success).toBe(true);
     if (upgraded.success) expect(upgraded.runtimeIr.minimumRuntimeVersion).toBe('1.0.0');
+  });
+});
+
+const callApiParity = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'call-api-parity.json'), 'utf8'),
+);
+function callApiGraph(item: (typeof callApiParity)['cases'][number]): EditorGraphType {
+  const graph = structuredClone(callApiParity.editorGraph);
+  patchFindExample(graph, item.patches);
+  return graph;
+}
+describe('T33 Call API binding/compiler acceptance', () => {
+  const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);
+  it('binds mapped response values into Set Variable and Switch', () => {
+    const vector = callApiParity.cases.find((item) => item.id === 'response-fields-token-chain');
+    const variable = callApiGraph(vector);
+    variable.nodes[3] = {
+      id: 'main',
+      type: 'flow.set_variable',
+      config: { scope: 'FLOW', name: 'accessToken' },
+      bindings: { value: { kind: 'NODE_OUTPUT', nodeId: 'request', field: 'accessToken' } },
+      errorPolicy: 'STOP',
+      editor: {},
+    };
+    expect(
+      compiler.compileWorkflow(variable, callApiParity.inputSchema, BASIC_NODE_DEFINITIONS).success,
+    ).toBe(true);
+    const branch = callApiGraph(vector);
+    const rule = 'bfbb31bc-d4b5-44ec-b9eb-a09d68e74083';
+    branch.nodes[3] = {
+      id: 'main',
+      type: 'flow.switch',
+      config: { rules: [{ id: rule, operator: 'IS_NOT_EMPTY' }] },
+      bindings: { value: { kind: 'NODE_OUTPUT', nodeId: 'request', field: 'productName' } },
+      errorPolicy: 'STOP',
+      editor: {},
+    };
+    branch.edges[3].sourcePort = 'default';
+    branch.edges.push({ id: 'e5', sourceNodeId: 'main', sourcePort: rule, targetNodeId: 'end' });
+    expect(
+      compiler.compileWorkflow(branch, callApiParity.inputSchema, BASIC_NODE_DEFINITIONS).success,
+    ).toBe(true);
+  });
+  it.each(callApiParity.cases)('$id', (item) => {
+    const graph = callApiGraph(item);
+    const result = compiler.compileWorkflow(
+      graph,
+      callApiParity.inputSchema,
+      BASIC_NODE_DEFINITIONS,
+    );
+    if (item.expectedDiagnostics) {
+      expect(result.success).toBe(false);
+      expect(result.validation.errors.map(({ code, path }) => ({ code, path }))).toEqual(
+        item.expectedDiagnostics,
+      );
+      expect(JSON.stringify(result.validation)).not.toContain('Authorization: secret');
+      return;
+    }
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(sha256Hex(result.runtimeIr)).toBe(item.expected.canonicalRuntimeIrHash);
+    expect(result.runtimeIr.minimumRuntimeVersion).toBe(item.expected.minimumRuntimeVersion);
+    expect(result.runtimeIr.requiredCapabilities).toEqual(item.expected.requiredCapabilities);
+    expect(result.runtimeIr.networkRequirements ?? null).toEqual(item.expected.networkRequirements);
+    const node = result.runtimeIr.nodes.find((n) => n.id === 'request');
+    if (!node) return;
+    expect(node.inputs).toEqual(item.expected.inputs);
+    expect(node.config).toEqual(graph.nodes.find((n) => n.id === 'request')!.config);
+    expect(node).toMatchObject({ retryPolicy: { maxAttempts: 1, delayMs: 0 }, timeoutMs: 30000 });
+    expect(node).not.toHaveProperty('editor');
+  });
+  it('requires successful producer paths and compatible workflow input types while preserving 0/false', () => {
+    const graph = callApiGraph(
+      callApiParity.cases.find((c) => c.id === 'multipart-header-api-key'),
+    );
+    graph.edges.push({
+      id: 'bypass',
+      sourceNodeId: 'start',
+      sourcePort: 'success',
+      targetNodeId: 'request',
+    });
+    expect(
+      compiler.compileWorkflow(graph, callApiParity.inputSchema, BASIC_NODE_DEFINITIONS).success,
+    ).toBe(false);
+    const clean = callApiGraph(callApiParity.cases[0]);
+    clean.nodes[2].bindings.requestPath = { kind: 'WORKFLOW_INPUT', inputName: 'quantity' };
+    expect(
+      compiler.compileWorkflow(clean, callApiParity.inputSchema, BASIC_NODE_DEFINITIONS).success,
+    ).toBe(false);
+    clean.nodes[2].bindings.requestPath = { kind: 'LITERAL', value: '/v1/a %' };
+    clean.nodes[2].bindings.score = { kind: 'LITERAL', value: 0 };
+    const result = compiler.compileWorkflow(
+      clean,
+      callApiParity.inputSchema,
+      BASIC_NODE_DEFINITIONS,
+    );
+    expect(result.success).toBe(true);
+    if (result.success)
+      expect(result.runtimeIr.nodes[2].inputs.score).toEqual({ source: 'LITERAL', value: 0 });
+  });
+  it('rejects tampered requirements and unsafe literal byte budgets without performing fetch', () => {
+    const probes = [
+      vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No outbound request permitted')),
+      vi.spyOn(dns, 'lookup').mockImplementation(() => {
+        throw new Error('No DNS permitted');
+      }),
+      vi.spyOn(childProcess, 'spawn').mockImplementation(() => {
+        throw new Error('No process dispatch permitted');
+      }),
+      vi
+        .spyOn(fs.promises, 'open')
+        .mockRejectedValue(new Error('No artifact file access permitted')),
+    ];
+    try {
+      const result = compiler.compileWorkflow(
+        callApiGraph(callApiParity.cases[0]),
+        callApiParity.inputSchema,
+        BASIC_NODE_DEFINITIONS,
+      );
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      const tampered = structuredClone(result.runtimeIr);
+      tampered.networkRequirements!.destinations[0].origin = 'https://other.example.com';
+      expect(RuntimeIr.safeParse(tampered).success).toBe(false);
+      delete tampered.networkRequirements;
+      expect(RuntimeIr.safeParse(tampered).success).toBe(false);
+      for (const item of callApiParity.requirementsTamperCases) {
+        const ir = structuredClone(result.runtimeIr);
+        if (item.remove) delete ir.networkRequirements;
+        else ir.networkRequirements = item.value;
+        expect(RuntimeIr.safeParse(ir).success).toBe(false);
+      }
+      const invalidKey = callApiGraph(callApiParity.cases[0]);
+      Object.defineProperty(invalidKey.nodes[2].bindings, '__proto__', {
+        value: { kind: 'LITERAL', value: 'unused' },
+        enumerable: true,
+      });
+      const invalidResult = compiler.compileWorkflow(
+        invalidKey,
+        callApiParity.inputSchema,
+        BASIC_NODE_DEFINITIONS,
+      );
+      expect(invalidResult.validation.errors).toContainEqual(
+        expect.objectContaining({
+          code: 'NODE_VALUE_BINDING_INVALID',
+          nodeId: 'request',
+          path: ['nodes', 2, 'bindings', '__proto__'],
+        }),
+      );
+      const graph = callApiGraph(callApiParity.cases[0]);
+      graph.nodes[2].bindings.requestPath = { kind: 'LITERAL', value: '/' + 'ế'.repeat(3000) };
+      expect(
+        compiler.compileWorkflow(graph, callApiParity.inputSchema, BASIC_NODE_DEFINITIONS).success,
+      ).toBe(false);
+      for (const probe of probes) expect(probe).not.toHaveBeenCalled();
+    } finally {
+      for (const probe of probes) probe.mockRestore();
+    }
   });
 });

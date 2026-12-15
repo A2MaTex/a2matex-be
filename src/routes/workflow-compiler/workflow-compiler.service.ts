@@ -46,6 +46,7 @@ import {
 } from './workflow-compiler.model.ts';
 import type { NodeDefinitionType } from '../node-catalog/node-definition.model.ts';
 import { WorkflowCompilerRepo } from './workflow-compiler.repo.ts';
+import { deriveNetworkRequirements } from '../node-catalog/call-api.model.ts';
 
 @Injectable()
 export class WorkflowCompilerService {
@@ -232,6 +233,7 @@ export class WorkflowCompilerService {
       };
     });
 
+    const networkRequirements = deriveNetworkRequirements(graph.nodes, definitions);
     return {
       formatVersion: RUNTIME_IR_FORMAT_VERSION,
       minimumRuntimeVersion: this.highestMinimumRuntimeVersion(definitions, graph),
@@ -241,6 +243,7 @@ export class WorkflowCompilerService {
       nodes,
       edges: graph.edges,
       requiredCapabilities,
+      ...(networkRequirements ? { networkRequirements } : {}),
     };
   }
 
