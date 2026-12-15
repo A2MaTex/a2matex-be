@@ -17,8 +17,16 @@ import {
 import {
   ANDROID_FIND_ITEM_TYPE,
   SwitchOperator,
+  CALL_API_TYPE,
 } from '../../node-catalog/node-catalog.constant.ts';
 import { isFindItemInputValid } from '../../node-catalog/find-item.model.ts';
+import {
+  CallApiConfigContract,
+  callApiInputs,
+  callApiAcceptsType,
+  isCallApiValueValid,
+  callApiResponseOutputs,
+} from '../../node-catalog/call-api.model.ts';
 
 type InputSchema = NonNullable<WorkflowNodeDefinitionType['inputSchema']>;
 type WorkflowBindingKindValue = (typeof WorkflowBindingKind)[keyof typeof WorkflowBindingKind];
@@ -42,6 +50,7 @@ export function validateNodeBindings(
 ): WorkflowValidationDiagnosticType[] {
   const diagnostics: WorkflowValidationDiagnosticType[] = [];
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+  const responseOutputs = new Map<string, Map<string, string>>();
   const edges = new Map<string, EditorGraphType['edges']>();
   for (const edge of graph.edges) {
     if (!nodes.has(edge.sourceNodeId) || !nodes.has(edge.targetNodeId)) continue;
@@ -74,7 +83,20 @@ export function validateNodeBindings(
     const mode = targeting?.modes.find(({ mode }) => mode === node.config.targetMode);
     if (targeting && !mode) return;
     const isFind = node.type === ANDROID_FIND_ITEM_TYPE;
-    const inputSchema = mode?.bindingSchema ?? definition.inputSchema;
+    const isCall = node.type === CALL_API_TYPE;
+    const requestConfig = isCall ? CallApiConfigContract.safeParse(node.config) : undefined;
+    if (requestConfig && !requestConfig.success) return;
+    const requestInputs = requestConfig?.success ? callApiInputs(requestConfig.data) : undefined;
+    const inputSchema = requestInputs
+      ? {
+          type: 'object' as const,
+          additionalProperties: false as const,
+          properties: Object.fromEntries(
+            [...requestInputs.keys()].map((key) => [key, { type: 'string' }]),
+          ),
+          required: [...requestInputs.keys()],
+        }
+      : (mode?.bindingSchema ?? definition.inputSchema);
     const isSet = node.type === 'flow.set_variable';
     const isWait = node.type === 'flow.wait_variable';
     const isSwitch = node.type === SWITCH_TYPE;
@@ -150,10 +172,18 @@ export function validateNodeBindings(
         continue;
       }
       if (parsed.data.kind === WorkflowBindingKind.LITERAL) {
-        if (!isSet && !isSwitch && input && !isNodeFieldValueValid(parsed.data.value, input)) {
+        if (
+          !isSet &&
+          !isSwitch &&
+          !isCall &&
+          input &&
+          !isNodeFieldValueValid(parsed.data.value, input)
+        ) {
           report(field);
         }
         if (isFind && !isFindItemInputValid(parsed.data.value)) report(field);
+        if (isCall && !isCallApiValueValid(parsed.data.value, requestInputs!.get(field)!.location))
+          report(field);
         if (isSwitch) {
           types.set(field, typeof parsed.data.value);
         }
@@ -166,7 +196,9 @@ export function validateNodeBindings(
         const requiredDestination = inputSchema?.required.includes(field) ?? false;
         if (
           !workflowInput ||
-          (!isSet && !isSwitch && input?.type !== workflowInput.type) ||
+          (isCall
+            ? !callApiAcceptsType(requestInputs!.get(field)!.location, workflowInput.type)
+            : !isSet && !isSwitch && input?.type !== workflowInput.type) ||
           (requiredDestination && !requiredInput)
         ) {
           report(field);
@@ -179,11 +211,16 @@ export function validateNodeBindings(
       const { nodeId, field: outputField } = parsed.data;
       const producer = nodes.get(nodeId);
       const output = producer && definitions.get(producer.type)?.outputSchema;
+      if (producer?.type === CALL_API_TYPE && !responseOutputs.has(nodeId))
+        responseOutputs.set(nodeId, callApiResponseOutputs(producer.config));
       const outputType =
-        output?.required.includes(outputField) && output.properties[outputField]?.type;
+        (output?.required.includes(outputField) && output.properties[outputField]?.type) ||
+        responseOutputs.get(nodeId)?.get(outputField);
       if (
         !outputType ||
-        (!isSet && !isSwitch && input?.type !== outputType) ||
+        (isCall
+          ? !callApiAcceptsType(requestInputs!.get(field)!.location, outputType)
+          : !isSet && !isSwitch && input?.type !== outputType) ||
         nodeId === node.id ||
         reachableWithoutSuccess(nodeId).has(node.id)
       ) {

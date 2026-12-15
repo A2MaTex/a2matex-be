@@ -6,12 +6,11 @@ function normalizeForCanonicalJson(value: unknown): unknown {
   }
 
   if (value !== null && typeof value === 'object') {
-    return Object.keys(value)
-      .sort()
-      .reduce<Record<string, unknown>>((result, key) => {
-        result[key] = normalizeForCanonicalJson((value as Record<string, unknown>)[key]);
-        return result;
-      }, {});
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, normalizeForCanonicalJson((value as Record<string, unknown>)[key])]),
+    );
   }
 
   return value;

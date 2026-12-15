@@ -8,6 +8,9 @@ import {
 import { KeyService } from '../../../shared/services/key.service.ts';
 import { PRODUCT_RELEASE_ENCRYPTION_ALGORITHM } from '../../../shared/constants/product-release.constant.ts';
 import { sha256, toCanonicalBytes } from '../utils/package-crypto.util.ts';
+import { CALL_API_TYPE } from '../../node-catalog/node-catalog.constant.ts';
+import { RuntimeIr } from '../../workflow-compiler/workflow-compiler.model.ts';
+import { isRuntimeVersionCompatible } from '../../node-catalog/node-catalog.util.ts';
 
 @Injectable()
 export class ProductReleasePackageService {
@@ -69,6 +72,9 @@ export class ProductReleasePackageService {
       },
 
       requiredCapabilities: input.runtimeIr.requiredCapabilities,
+      ...(input.runtimeIr.networkRequirements
+        ? { networkRequirements: input.runtimeIr.networkRequirements }
+        : {}),
     };
 
     const manifestBytes = toCanonicalBytes(manifest);
@@ -154,6 +160,28 @@ export class ProductReleasePackageService {
       !input.runtimeIr.requiredCapabilities.every((capability) => typeof capability === 'string')
     ) {
       throw new Error('Invalid Runtime IR metadata');
+    }
+    const nodes = input.runtimeIr.nodes;
+    const hasCall =
+      Array.isArray(nodes) &&
+      nodes.some(
+        (node) =>
+          node !== null &&
+          typeof node === 'object' &&
+          'type' in node &&
+          node.type === CALL_API_TYPE,
+      );
+    if (
+      hasCall ||
+      input.runtimeIr.requiredCapabilities.includes(CALL_API_TYPE) ||
+      input.runtimeIr.networkRequirements !== undefined
+    ) {
+      const parsed = RuntimeIr.safeParse(input.runtimeIr);
+      if (
+        !parsed.success ||
+        !isRuntimeVersionCompatible(input.minimumRuntimeVersion, parsed.data.minimumRuntimeVersion)
+      )
+        throw new Error('Invalid network-enabled Runtime IR metadata');
     }
   }
 }

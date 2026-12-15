@@ -8,6 +8,8 @@ import {
   NODE_TYPE_MAX_LENGTH,
   NODE_TYPE_PATTERN,
   NodeErrorPolicy,
+  CALL_API_TYPE,
+  CALL_API_MIN_RUNTIME_VERSION,
   STRICT_SEMANTIC_VERSION_PATTERN,
 } from '../node-catalog/node-catalog.constant.ts';
 import {
@@ -27,10 +29,18 @@ import {
 import {
   WorkflowValidationOutput,
   WorkflowNodeMessages,
+  callApiNodePreflight,
   type EditorGraphType,
   type WorkflowValidationOutputType,
 } from '../workflow-validation/workflow-validation.model.ts';
 import type { NodeDefinitionType } from '../node-catalog/node-definition.model.ts';
+import {
+  CallApiConfigContract,
+  NetworkRequirements,
+  deriveNetworkRequirements,
+  parseCallApiJson,
+} from '../node-catalog/call-api.model.ts';
+import { canonicalJson, isRuntimeVersionCompatible } from '../node-catalog/node-catalog.util.ts';
 
 const RuntimeIdentifier = z.string().trim().min(1).max(EDITOR_GRAPH_IDENTIFIER_MAX_LENGTH);
 const RuntimeFieldName = z.string().regex(/^[a-z][a-zA-Z0-9]{0,99}$/);
@@ -139,31 +149,48 @@ const RuntimeJsonObject = z
   .record(z.string(), z.json())
   .refine((value) => Object.keys(value).length <= WORKFLOW_INPUT_MAX_FIELDS);
 
-export const RuntimeIrNode = z
-  .object({
-    id: RuntimeIdentifier,
-    type: z.string().min(1).max(NODE_TYPE_MAX_LENGTH).regex(NODE_TYPE_PATTERN),
-    runtimeHandler: z
-      .string()
-      .min(1)
-      .max(NODE_RUNTIME_HANDLER_MAX_LENGTH)
-      .regex(NODE_RUNTIME_HANDLER_PATTERN),
-    config: RuntimeJsonObject,
-    inputs: z
-      .record(z.string(), RuntimeInputSource)
-      .refine((value) => Object.keys(value).length <= WORKFLOW_INPUT_MAX_FIELDS),
-    timeoutMs: z.number().int().min(1).max(MAX_NODE_TIMEOUT_MS),
-    postDelayMs: z.number().int().min(0).max(WORKFLOW_NODE_MAX_POST_DELAY_MS).optional(),
-    messages: WorkflowNodeMessages.optional(),
-    retryPolicy: z
-      .object({
-        maxAttempts: z.number().int().min(1).max(WORKFLOW_NODE_MAX_ATTEMPTS),
-        delayMs: z.number().int().min(0).max(WORKFLOW_NODE_MAX_RETRY_DELAY_MS),
-      })
-      .strict(),
-    errorPolicy: z.enum([NodeErrorPolicy.STOP, NodeErrorPolicy.ERROR_BRANCH]),
-  })
-  .strict();
+export const RuntimeIrNode = parseCallApiJson(
+  z
+    .object({
+      id: RuntimeIdentifier,
+      type: z.string().min(1).max(NODE_TYPE_MAX_LENGTH).regex(NODE_TYPE_PATTERN),
+      runtimeHandler: z
+        .string()
+        .min(1)
+        .max(NODE_RUNTIME_HANDLER_MAX_LENGTH)
+        .regex(NODE_RUNTIME_HANDLER_PATTERN),
+      config: RuntimeJsonObject,
+      inputs: z
+        .record(z.string(), RuntimeInputSource)
+        .refine((value) => Object.keys(value).length <= WORKFLOW_INPUT_MAX_FIELDS),
+      timeoutMs: z.number().int().min(1).max(MAX_NODE_TIMEOUT_MS),
+      postDelayMs: z.number().int().min(0).max(WORKFLOW_NODE_MAX_POST_DELAY_MS).optional(),
+      messages: WorkflowNodeMessages.optional(),
+      retryPolicy: z
+        .object({
+          maxAttempts: z.number().int().min(1).max(WORKFLOW_NODE_MAX_ATTEMPTS),
+          delayMs: z.number().int().min(0).max(WORKFLOW_NODE_MAX_RETRY_DELAY_MS),
+        })
+        .strict(),
+      errorPolicy: z.enum([NodeErrorPolicy.STOP, NodeErrorPolicy.ERROR_BRANCH]),
+    })
+    .strict()
+    .superRefine((node, ctx) => {
+      if (node.type !== CALL_API_TYPE) return;
+      if (
+        node.runtimeHandler !== CALL_API_TYPE ||
+        !CallApiConfigContract.safeParse(node.config).success ||
+        node.retryPolicy.maxAttempts !== 1 ||
+        node.retryPolicy.delayMs !== 0
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: ['config'],
+          message: 'Invalid Call API Runtime contract',
+        });
+    }),
+  callApiNodePreflight,
+);
 
 export const RuntimeIrEdge = z
   .object({
@@ -186,12 +213,29 @@ export const RuntimeIr = z
     requiredCapabilities: z.array(
       z.string().min(1).max(NODE_CAPABILITY_CODE_MAX_LENGTH).regex(NODE_CAPABILITY_CODE_PATTERN),
     ),
+    networkRequirements: NetworkRequirements.optional(),
   })
   .strict()
-  .superRefine(({ requiredCapabilities }, ctx) => {
+  .superRefine((document, ctx) => {
+    const { requiredCapabilities } = document;
     if (new Set(requiredCapabilities).size !== requiredCapabilities.length) {
       ctx.addIssue({ code: 'custom', message: 'Required capabilities must be unique' });
     }
+    const expected = deriveNetworkRequirements(document.nodes, [
+      { type: CALL_API_TYPE, runtimeHandler: CALL_API_TYPE, capabilities: [CALL_API_TYPE] },
+    ]);
+    const hasCall = document.nodes.some((node) => node.type === CALL_API_TYPE);
+    if (
+      hasCall !== requiredCapabilities.includes(CALL_API_TYPE) ||
+      canonicalJson(expected) !== canonicalJson(document.networkRequirements) ||
+      (hasCall &&
+        !isRuntimeVersionCompatible(document.minimumRuntimeVersion, CALL_API_MIN_RUNTIME_VERSION))
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['networkRequirements'],
+        message: 'Network requirements must match executable nodes',
+      });
   });
 
 export const CompileProjectDraftOutput = z

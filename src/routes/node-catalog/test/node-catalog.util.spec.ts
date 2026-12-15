@@ -1,5 +1,4 @@
 import { canonicalJson, isRuntimeVersionCompatible, sha256Hex } from '../node-catalog.util.ts';
-
 describe('Node Catalog utilities', () => {
   it('canonicalizes nested object keys before hashing', () => {
     expect(canonicalJson({ z: 1, nested: { b: 2, a: 1 }, a: 2 })).toBe(
@@ -18,4 +17,12 @@ describe('Node Catalog utilities', () => {
   ])('compares Runtime %s with minimum %s', (current, minimum, expected) => {
     expect(isRuntimeVersionCompatible(current, minimum)).toBe(expected);
   });
+});
+
+it('preserves own JSON prototype-named properties without changing prototypes', () => {
+  const value = JSON.parse('{"__proto__":{"polluted":"no"},"constructor":"data"}');
+  const serialized = canonicalJson(value);
+  expect(JSON.parse(serialized)).toEqual(value);
+  expect(serialized).toContain('"__proto__"');
+  expect(Object.hasOwn({}, 'polluted')).toBe(false);
 });
