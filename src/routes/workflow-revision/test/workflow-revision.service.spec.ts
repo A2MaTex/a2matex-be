@@ -1,4 +1,5 @@
 import { ConflictException, ForbiddenException, Logger } from '@nestjs/common';
+import { ReleaseChannel } from '../../../shared/constants/release-channel.constant.ts';
 import { Prisma } from '../../../generated/prisma/client.ts';
 import { TransactionService } from '../../../shared/services/transaction.service.ts';
 import { calculateProjectDraftSourceHash } from '../../project-draft/project-draft.util.ts';
@@ -89,6 +90,7 @@ describe('WorkflowRevisionService', () => {
       sourceDraftVersion: 4,
       createdById: USER_ID,
       access: ACCESS,
+      channel: ReleaseChannel.PUBLIC,
       ...overrides,
     });
   }

@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { ReleaseChannel } from '../../../shared/constants/release-channel.constant.ts';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { createPublicKey, createHash, generateKeyPairSync, verify } from 'node:crypto';
@@ -228,7 +229,12 @@ describe('Shared Entitlement authorization period', () => {
     const s = new EntitlementService(repo as unknown as EntitlementRepo, {} as never, {} as never);
     const row = { id, status: 'ACTIVE', startsAt: new Date(now.getTime() - 1000), expiresAt: null };
     repo.findByCustomerProductForUpdate.mockResolvedValue(row);
-    const input = { userId: id, productId: id, productStatus: ProductStatus.ARCHIVED };
+    const input = {
+      userId: id,
+      productId: id,
+      productStatus: ProductStatus.ARCHIVED,
+      channel: ReleaseChannel.PUBLIC,
+    };
     expect(await s.lockForAuthorization(input)).toEqual({
       entitlementId: id,
       startsAt: row.startsAt,

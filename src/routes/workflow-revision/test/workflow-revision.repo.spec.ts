@@ -1,4 +1,5 @@
 import { Prisma } from '../../../generated/prisma/client.ts';
+import { ReleaseChannel } from '../../../shared/constants/release-channel.constant.ts';
 import { PrismaService } from '../../../shared/services/prisma.service.ts';
 import { WorkflowRevisionRepo } from '../workflow-revision.repo.ts';
 
@@ -70,6 +71,7 @@ describe('WorkflowRevisionRepo', () => {
       sourceDraftContentHash: 'a'.repeat(64),
       snapshot,
       createdById: 'user-id',
+      channel: ReleaseChannel.PUBLIC,
     });
 
     expect(create).toHaveBeenCalledWith({
@@ -81,6 +83,7 @@ describe('WorkflowRevisionRepo', () => {
         runtimeIr: Prisma.DbNull,
         contentHash: null,
         createdById: 'user-id',
+        type: ReleaseChannel.PUBLIC,
       },
       select: {
         id: true,
