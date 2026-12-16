@@ -26,6 +26,8 @@ export type SubmissionReviewTarget = {
   // Product Release packages the stored Runtime IR and never compiles, so approval is the
   // last point that can still refuse a revision the scan left pending.
   hasFinalizedRevision: boolean;
+  runtimeIr: Prisma.JsonValue | null;
+  capabilityManifest: Prisma.JsonValue;
   reviewedAt: Date | null;
   reviewFeedback: unknown;
 };
@@ -82,6 +84,8 @@ export class SubmissionReviewRepo {
         s."scanStatus",
         (s."scanResult" IS NOT NULL) AS "hasScanResult",
         (wr."runtimeIr" IS NOT NULL AND wr."contentHash" IS NOT NULL) AS "hasFinalizedRevision",
+        wr."runtimeIr",
+        wr."capabilityManifest",
         s."reviewedAt",
         s."reviewFeedback"
       FROM "Submission" s

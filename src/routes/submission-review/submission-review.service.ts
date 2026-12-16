@@ -48,6 +48,7 @@ import {
   SubmissionSelfReviewForbiddenException,
 } from './submission-review.error.ts';
 import { canonicalFeedbackHash, storedFeedbackHash } from './submission-review.model.ts';
+import { hasConsistentNetworkRequirements } from '../workflow-revision/workflow-revision.util.ts';
 import type { ReviewSubmissionInputType } from './submission-review.model.ts';
 import {
   SubmissionReviewRepo,
@@ -145,6 +146,7 @@ export class SubmissionReviewService {
           );
           throw SubmissionReviewStateInvalidException;
         }
+        assertNetworkRequirements(target);
         await this.publishAfterCommit({ identity, occurredAt: target.reviewedAt, userId });
       }
       return;
@@ -156,6 +158,7 @@ export class SubmissionReviewService {
     assertScanEligible(target, data.decision);
     if (approving) {
       assertApprovalEligible(eligibility);
+      assertNetworkRequirements(target);
     }
 
     const reviewedAt = new Date();
@@ -298,6 +301,12 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
     timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms);
   });
   return Promise.race([promise, expiry]).finally(() => clearTimeout(timer));
+}
+
+function assertNetworkRequirements(target: SubmissionReviewTarget): void {
+  if (!hasConsistentNetworkRequirements(target.capabilityManifest, target.runtimeIr)) {
+    throw SubmissionScanIncompleteException;
+  }
 }
 
 function assertScanEligible(

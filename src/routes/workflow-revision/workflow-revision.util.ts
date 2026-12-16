@@ -1,6 +1,8 @@
 import type { Prisma } from '../../generated/prisma/client.ts';
 import { canonicalJson, sha256Hex } from '../node-catalog/node-catalog.util.ts';
-import { deriveNetworkRequirements } from '../node-catalog/call-api.model.ts';
+import { deriveNetworkRequirements, NetworkRequirements } from '../node-catalog/call-api.model.ts';
+import { CALL_API_TYPE } from '../node-catalog/node-catalog.constant.ts';
+import { RuntimeIr } from '../workflow-compiler/workflow-compiler.model.ts';
 import {
   WORKFLOW_REVISION_CAPABILITY_MANIFEST_VERSION,
   WORKFLOW_REVISION_HASH_VERSION,
@@ -17,6 +19,41 @@ import type {
   WorkflowRevisionNodeDefinition,
   WorkflowRevisionSourceSnapshot,
 } from './workflow-revision.model.ts';
+
+// Keep pre-network revisions on their existing validation path. Any network hint
+// requires a valid executable document and matching immutable review evidence.
+export function hasConsistentNetworkRequirements(
+  capabilityManifest: unknown,
+  runtimeIr: unknown,
+): boolean {
+  const manifest = asObject(capabilityManifest);
+  const document = asObject(runtimeIr);
+  const nodes = Array.isArray(document?.nodes) ? document.nodes : [];
+  const hasNetworkEvidence =
+    nodes.some((node) => asObject(node)?.type === CALL_API_TYPE) ||
+    [manifest?.capabilities, document?.requiredCapabilities].some(
+      (codes) => Array.isArray(codes) && codes.includes(CALL_API_TYPE),
+    ) ||
+    (manifest !== null && Object.hasOwn(manifest, 'networkRequirements')) ||
+    (document !== null && Object.hasOwn(document, 'networkRequirements'));
+  if (!hasNetworkEvidence) return true;
+
+  const compiled = RuntimeIr.safeParse(runtimeIr);
+  const frozen = NetworkRequirements.safeParse(manifest?.networkRequirements);
+  return (
+    compiled.success &&
+    frozen.success &&
+    compiled.data.nodes.some((node) => node.type === CALL_API_TYPE) &&
+    canonicalJson(manifest?.capabilities) === canonicalJson(compiled.data.requiredCapabilities) &&
+    canonicalJson(frozen.data) === canonicalJson(compiled.data.networkRequirements)
+  );
+}
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
 
 export function requireJsonObject(value: Prisma.JsonValue | null): Prisma.JsonObject {
   if (value === null || Array.isArray(value) || typeof value !== 'object') {

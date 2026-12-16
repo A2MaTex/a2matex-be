@@ -27,6 +27,7 @@ export type FindSubmissionOutput = {
     [key: string]: unknown;
   };
   inputSchema: JsonValue;
+  capabilityManifest: JsonValue;
 };
 
 @Injectable()
@@ -65,6 +66,7 @@ export class SubmissionRepository {
         [key: string]: unknown;
       },
       inputSchema: submission.WorkflowRevision.inputSchema as JsonValue,
+      capabilityManifest: submission.WorkflowRevision.capabilityManifest as JsonValue,
     };
   }
 }
