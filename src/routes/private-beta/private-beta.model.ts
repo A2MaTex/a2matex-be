@@ -161,6 +161,26 @@ export const PrivateEntitlementListOutput = z
   })
   .strict();
 
+// Same shape as the public package download so a client can share one handler.
+export const BetaPackageDownloadOutput = z
+  .object({
+    package: z
+      .object({
+        productId: z.uuid(),
+        releaseId: z.uuid(),
+        version: z.string(),
+        packageHash: z.string(),
+      })
+      .strict(),
+    fileName: z.string(),
+    packageSizeBytes: z.string(),
+    downloadUrl: z.url(),
+    expiresAt: zDate(),
+  })
+  .strict();
+
+export type BetaPackageDownloadOutputType = z.infer<typeof BetaPackageDownloadOutput>;
+
 export type RevokePrivateEntitlementInputType = z.infer<typeof RevokePrivateEntitlementInput>;
 export type PrivateEntitlementListOutputType = z.infer<typeof PrivateEntitlementListOutput>;
 

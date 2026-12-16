@@ -63,6 +63,38 @@ export class PrivateBetaRepo {
     return rows[0] ?? null;
   }
 
+  // The current beta and its package, with the owner, in one read. Everything the download
+  // gate needs to decide is here, so the decision is made from one consistent snapshot.
+  async findBetaDownloadTarget(productId: string) {
+    const rows = await this.prisma.$queryRaw<
+      {
+        releaseId: string;
+        version: string;
+        packageHash: string | null;
+        staticId: string;
+        objectKey: string;
+        originalFileName: string;
+        size: bigint;
+        ownerUserId: string;
+      }[]
+    >`
+      SELECT pr.id AS "releaseId", pr.version, pr."packageHash",
+             st.id AS "staticId", st."objectKey", st."originalFileName", st.size,
+             pa."userId" AS "ownerUserId"
+      FROM "Product" p
+      JOIN "ProductRelease" pr ON pr.id = p."betaReleaseId"
+       AND pr."productId" = p.id
+       AND pr.type = ${ReleaseChannel.PRIVATE}::"ReleaseChannel"
+       AND pr.status = ${ProductReleaseStatus.PUBLISHED}::"ProductReleaseStatus"
+       AND pr."disabledAt" IS NULL
+       AND pr."packageHash" IS NOT NULL
+      JOIN "Static" st ON st.id = pr."packageStaticId" AND st."deletedAt" IS NULL
+      JOIN "PublisherAccount" pa ON pa.id = p."publisherAccountId"
+      WHERE p.id = ${productId}::uuid AND p."deletedAt" IS NULL
+    `;
+    return rows[0] ?? null;
+  }
+
   // Unlocked twin for the read-only state route; see findProductOwner.
   async findProductByProject(projectId: string) {
     const rows = await this.prisma.$queryRaw<{ id: string; publisherAccountId: string }[]>`

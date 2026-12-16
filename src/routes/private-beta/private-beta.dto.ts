@@ -9,7 +9,8 @@ import {
   CreatePrivateBuildOutput,
   PrivateBetaStateOutput,
   RevokePrivateEntitlementInput,
-  PrivateEntitlementListOutput
+  PrivateEntitlementListOutput,
+  BetaPackageDownloadOutput
 } from './private-beta.model.ts';
 
 export class CreatePrivateBuildInputDTO extends createZodDto(CreatePrivateBuildInput) {}
@@ -24,3 +25,4 @@ export class AcceptInvitationOutputDTO extends createZodDto(AcceptInvitationOutp
 
 export class RevokePrivateEntitlementInputDTO extends createZodDto(RevokePrivateEntitlementInput) {}
 export class PrivateEntitlementListOutputDTO extends createZodDto(PrivateEntitlementListOutput) {}
+export class BetaPackageDownloadOutputDTO extends createZodDto(BetaPackageDownloadOutput) {}

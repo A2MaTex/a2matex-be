@@ -1,4 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { StaticService } from '../../shared/services/static.service.ts';
+import { EntitlementService } from '../entitlement/entitlement.service.ts';
+import { SharedUserRepository } from '../../shared/repositories/shared-user.repo.ts';
 import { KAFKA_TOPICS } from '../../shared/constants/kafka.constant.ts';
 import { ProductStatus } from '../../shared/constants/product.constant.ts';
 import { ReleaseChannel } from '../../shared/constants/release-channel.constant.ts';
@@ -27,10 +30,15 @@ import {
 } from '../../shared/constants/entitlement.constant.ts';
 import { getPagination } from '../../shared/utils/pagination.ts';
 import {
+  BetaPackageUnavailableException,
+  PrivateBetaAccessDeniedException,
   PrivateEntitlementAlreadyRevokedException,
   PrivateEntitlementNotFoundException,
 } from './private-beta.error.ts';
-import type { PrivateEntitlementListOutputType } from './private-beta.model.ts';
+import type {
+  BetaPackageDownloadOutputType,
+  PrivateEntitlementListOutputType,
+} from './private-beta.model.ts';
 import { ProjectNotFoundException } from '../project/project.error.ts';
 import { WorkflowRevisionService } from '../workflow-revision/workflow-revision.service.ts';
 import { SubmissionRepo } from '../submission/submission.repo.ts';
@@ -70,6 +78,9 @@ export class PrivateBetaService {
     @Inject(RequestLogContextService) private readonly requestLogContext: RequestLogContextService,
     // Not `private`: the @Transactional decorator reads it off the instance, and a missing
     // injection here fails at runtime with a green build.
+    @Inject(StaticService) private readonly staticService: StaticService,
+    @Inject(EntitlementService) private readonly entitlementService: EntitlementService,
+    @Inject(SharedUserRepository) private readonly sharedUserRepo: SharedUserRepository,
     @Inject(TransactionService) readonly transactionService: TransactionService,
   ) {}
 
@@ -182,6 +193,59 @@ export class PrivateBetaService {
       page,
       limit,
       totalPages: Math.ceil(totalItems / limit),
+    };
+  }
+
+  /**
+   * The Launcher's download path for a private beta.
+   *
+   * Its own route rather than a branch inside the public package download: that one is the
+   * marketplace purchase path, and widening it to a second channel would put the private
+   * rules inside the statement every paid download runs through.
+   *
+   * No `releaseId` parameter. The current beta is the only one a tester may have, and taking
+   * an id from the caller would mean re-deriving the FR-022 pointer check here.
+   */
+  async getBetaPackageDownload({
+    productId,
+    userId,
+  }: {
+    productId: string;
+    userId: string;
+  }): Promise<BetaPackageDownloadOutputType> {
+    const target = await this.privateBetaRepo.findBetaDownloadTarget(productId);
+    if (!target) {
+      throw BetaPackageUnavailableException;
+    }
+
+    // Ownership reaches the beta without any grant (FR-049b); everyone else needs a live
+    // PRIVATE entitlement. A banned or deleted account is refused on both paths.
+    if (!(await this.sharedUserRepo.isActiveUser(userId))) {
+      throw PrivateBetaAccessDeniedException;
+    }
+    if (target.ownerUserId !== userId) {
+      const usage = await this.entitlementService.checkUsage({
+        customerId: userId,
+        productId,
+        channel: ReleaseChannel.PRIVATE,
+      });
+      if (!usage.usable) {
+        throw PrivateBetaAccessDeniedException;
+      }
+    }
+
+    const signed = await this.staticService.getDownloadUrl(target.staticId);
+    return {
+      package: {
+        productId,
+        releaseId: target.releaseId,
+        version: target.version,
+        packageHash: target.packageHash as string,
+      },
+      fileName: signed.fileName,
+      packageSizeBytes: target.size.toString(),
+      downloadUrl: signed.downloadUrl,
+      expiresAt: new Date(Date.now() + signed.expiresIn * 1000),
     };
   }
 

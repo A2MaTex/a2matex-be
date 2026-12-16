@@ -42,3 +42,7 @@ export const PrivateEntitlementAlreadyRevokedException = new ConflictException(
 
 // Separate from "cancelled": nobody withdrew it, the window simply closed.
 export const InvitationExpiredException = new ConflictException('Error.InvitationExpired');
+
+export const BetaPackageUnavailableException = new NotFoundException(
+  'Error.BetaPackageUnavailable',
+);

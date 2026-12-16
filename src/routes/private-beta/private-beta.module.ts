@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { PublisherModule } from '../publisher/publisher.module.ts';
+import { EntitlementModule } from '../entitlement/entitlement.module.ts';
 import { SubmissionRepo } from '../submission/submission.repo.ts';
 import { WorkflowRevisionModule } from '../workflow-revision/workflow-revision.module.ts';
 import { InvitationController } from './invitation.controller.ts';
@@ -14,7 +15,7 @@ import { PrivateBetaBuildNotifier } from './build-notification.service.ts';
 // The post-scan service is exported on its own so the consumer process can take it
 // without the HTTP controller: PrivateBetaPostScanModule exists for exactly that.
 @Module({
-  imports: [PublisherModule, WorkflowRevisionModule],
+  imports: [PublisherModule, WorkflowRevisionModule, EntitlementModule],
   controllers: [PrivateBetaController, InvitationController, PrivateEntitlementController],
   providers: [
     PrivateBetaService,

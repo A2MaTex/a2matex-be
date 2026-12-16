@@ -45,7 +45,10 @@ BEGIN
            ('POST',   '/api/v1/invitations/:invitationId/accept'),
            -- Ca hai: thu vien ban dung thu. Publisher vao bang quan he so huu (FR-049b),
            -- Customer vao bang quyen duoc cap.
-           ('GET',    '/api/v1/launcher/beta-products');
+           ('GET',    '/api/v1/launcher/beta-products'),
+           -- Duong tai goi beta. Rieng khoi /products/:id/package-download: duong do la
+           -- duong mua hang, chi kiem quyen PUBLIC.
+           ('GET',    '/api/v1/products/:productId/beta/package-download');
 
     INSERT INTO "Permission" (name, module, description, path, method, scope,
                               "createdById", "updatedById")
