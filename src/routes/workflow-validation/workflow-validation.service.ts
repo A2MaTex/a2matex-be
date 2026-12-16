@@ -14,6 +14,8 @@ import {
   type WorkflowValidationOutputType,
 } from './workflow-validation.model.ts';
 import { WorkflowValidationRepo } from './workflow-validation.repo.ts';
+import { callApiGraphPreflight } from './workflow-validation.model.ts';
+import { z } from 'zod';
 
 @Injectable()
 export class WorkflowValidationService {
@@ -23,6 +25,11 @@ export class WorkflowValidationService {
   ) {}
 
   async validate(editorGraph: unknown): Promise<WorkflowValidationOutputType> {
+    const preflight = z.preprocess(callApiGraphPreflight, z.unknown()).safeParse(editorGraph);
+    if (!preflight.success)
+      return buildValidationOutput({
+        errors: buildEditorGraphContractErrors(preflight.error.issues),
+      });
     // Step 1: reject expensive oversized input before schema parsing, traversal, or catalog access.
     this.assertPayloadSize(editorGraph);
 

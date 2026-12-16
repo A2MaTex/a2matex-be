@@ -1,15 +1,19 @@
 import { z } from 'zod';
 import { ProjectStatus } from '../../shared/constants/project.constant.ts';
 import { zDate } from '../../shared/utils/zod.ts';
+import { callApiGraphPreflight } from '../workflow-validation/workflow-validation.model.ts';
+import { parseCallApiJson } from '../node-catalog/call-api.model.ts';
 
 const ProjectDraftJsonObject = z.record(z.string(), z.json());
+const DraftEditorGraph = parseCallApiJson(ProjectDraftJsonObject, callApiGraphPreflight);
+const DraftRuntimeIr = parseCallApiJson(ProjectDraftJsonObject.nullable(), callApiGraphPreflight);
 
 export const SaveProjectDraftInput = z
   .object({
     expectedVersion: z.number().int().nonnegative().safe(),
-    editorGraph: ProjectDraftJsonObject,
+    editorGraph: DraftEditorGraph,
     inputSchema: ProjectDraftJsonObject,
-    runtimeIr: ProjectDraftJsonObject.nullable(),
+    runtimeIr: DraftRuntimeIr,
     validationSummary: ProjectDraftJsonObject,
   })
   .strict();
@@ -23,9 +27,9 @@ export const ProjectDraftSyncOutput = z.object({
 
 export const ProjectDraftOutput = ProjectDraftSyncOutput.extend({
   projectId: z.uuid(),
-  editorGraph: ProjectDraftJsonObject,
+  editorGraph: DraftEditorGraph,
   inputSchema: ProjectDraftJsonObject,
-  runtimeIr: ProjectDraftJsonObject.nullable(),
+  runtimeIr: DraftRuntimeIr,
   validationSummary: ProjectDraftJsonObject,
 });
 

@@ -21,8 +21,10 @@ import {
   ANDROID_FIND_ITEM_TYPE,
   NodeErrorPolicy,
   NodeOutputPort,
+  CALL_API_TYPE,
 } from '../../node-catalog/node-catalog.constant.ts';
 import { validateFindItemConfig } from './find-item.validator.ts';
+import { validateCallApiConfig } from './call-api.validator.ts';
 
 type IndexedEdge = EditorGraphType['edges'][number] & { index: number };
 
@@ -99,14 +101,19 @@ function diagnostic(
 
 /** Converts strict Editor Graph parse failures into safe workflow diagnostics. */
 export function buildEditorGraphContractErrors(
-  issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey> }>,
+  issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; params?: Record<string, unknown> }>,
 ): WorkflowValidationDiagnosticType[] {
-  return issues.map(({ path }) =>
+  return issues.map(({ path, params }) =>
     diagnostic(
-      WorkflowValidationDiagnosticCode.EDITOR_GRAPH_CONTRACT_INVALID,
+      params?.callApiConfig
+        ? WorkflowValidationDiagnosticCode.NODE_CONFIG_INVALID
+        : params?.callApiBinding
+          ? WorkflowValidationDiagnosticCode.NODE_VALUE_BINDING_INVALID
+          : WorkflowValidationDiagnosticCode.EDITOR_GRAPH_CONTRACT_INVALID,
       path.map((segment) =>
         typeof segment === 'string' || typeof segment === 'number' ? segment : String(segment),
       ),
+      typeof params?.nodeId === 'string' ? { nodeId: params.nodeId } : {},
     ),
   );
 }
@@ -384,7 +391,9 @@ export function validateEditorGraphCatalog(
       );
       return;
     }
-    if (node.type === ANDROID_FIND_ITEM_TYPE) {
+    if (node.type === CALL_API_TYPE) {
+      errors.push(...validateCallApiConfig(node, index));
+    } else if (node.type === ANDROID_FIND_ITEM_TYPE) {
       errors.push(...validateFindItemConfig(node, index));
     } else if (node.type !== SWITCH_TYPE) {
       errors.push(...validateNodeTargeting(node, index, definition));

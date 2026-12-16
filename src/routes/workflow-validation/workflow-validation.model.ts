@@ -4,12 +4,15 @@ import {
   NODE_TYPE_PATTERN,
   MAX_NODE_TIMEOUT_MS,
   NodeErrorPolicy,
+  CALL_API_TYPE,
+  NODE_FIELD_NAME_PATTERN,
 } from '../node-catalog/node-catalog.constant.ts';
 import {
   NodeDefinitionContract,
   NodeInputObjectSchema,
   NodeObjectSchema,
   validateFindItemDefinition,
+  validateCallApiDefinition,
 } from '../node-catalog/node-definition.model.ts';
 import {
   EDITOR_GRAPH_IDENTIFIER_MAX_LENGTH,
@@ -21,6 +24,50 @@ import {
   WORKFLOW_NODE_MAX_POST_DELAY_MS,
   WORKFLOW_NODE_MESSAGE_MAX_UTF8_BYTES,
 } from '../../shared/constants/workflow-validation.constant.ts';
+import { callApiConfigWithinEnvelope, parseCallApiJson } from '../node-catalog/call-api.model.ts';
+
+export function callApiNodePreflight(
+  value: unknown,
+  ctx: z.RefinementCtx,
+  prefix: Array<string | number> = [],
+) {
+  if (
+    value === null ||
+    typeof value !== 'object' ||
+    !('type' in value) ||
+    typeof value.type !== 'string' ||
+    value.type.trim() !== CALL_API_TYPE
+  )
+    return value;
+  const id = 'id' in value && typeof value.id === 'string' ? value.id.trim() : '';
+  const nodeId = id.length > 0 && id.length <= EDITOR_GRAPH_IDENTIFIER_MAX_LENGTH ? id : undefined;
+  if (!('config' in value) || !callApiConfigWithinEnvelope(value.config))
+    ctx.addIssue({
+      code: 'custom',
+      path: [...prefix, 'config'],
+      params: { callApiConfig: true, nodeId },
+      message: 'Request config exceeds its safe JSON envelope',
+    });
+  if ('bindings' in value && value.bindings !== null && typeof value.bindings === 'object') {
+    for (const key of Object.keys(value.bindings))
+      if (!NODE_FIELD_NAME_PATTERN.test(key) || key.length > EDITOR_GRAPH_IDENTIFIER_MAX_LENGTH)
+        ctx.addIssue({
+          code: 'custom',
+          path: [...prefix, 'bindings', key],
+          params: { callApiBinding: true, nodeId },
+          message: 'Choose a declared request-value binding',
+        });
+  }
+  return value;
+}
+
+export function callApiGraphPreflight(value: unknown, ctx: z.RefinementCtx) {
+  if (value !== null && typeof value === 'object' && 'nodes' in value && Array.isArray(value.nodes))
+    value.nodes.forEach((node: unknown, i: number) =>
+      callApiNodePreflight(node, ctx, ['nodes', i]),
+    );
+  return value;
+}
 
 // Node IDs are Studio-local identifiers, not database UUIDs, so they only need stable bounded text.
 const EditorGraphIdentifier = z.string().trim().min(1).max(EDITOR_GRAPH_IDENTIFIER_MAX_LENGTH);
@@ -80,22 +127,25 @@ export const WorkflowNodeMessages = z.strictObject({
 
 // A node keeps static config separate from bindings. Only explicit Android targeting modes
 // validate literal bindings here; other bindings remain opaque.
-export const EditorGraphNode = z
-  .object({
-    id: EditorGraphIdentifier,
-    type: z.string().trim().min(1).max(NODE_TYPE_MAX_LENGTH).regex(NODE_TYPE_PATTERN),
-    config: EditorGraphJsonObject,
-    bindings: EditorGraphJsonObject,
-    timeoutMs: z.number().int().min(1).max(MAX_NODE_TIMEOUT_MS).optional(),
-    postDelayMs: z.number().int().min(0).max(WORKFLOW_NODE_MAX_POST_DELAY_MS).optional(),
-    messages: WorkflowNodeMessages.optional(),
-    retryPolicy: EditorGraphRetryPolicy.optional(),
-    errorPolicy: z.enum([NodeErrorPolicy.STOP, NodeErrorPolicy.ERROR_BRANCH]),
-    // Presentation metadata belongs to Studio. Preserve JSON properties without
-    // coupling validation/compilation to its canvas fields; IR omits this object.
-    editor: EditorGraphJsonObject,
-  })
-  .strict();
+export const EditorGraphNode = parseCallApiJson(
+  z
+    .object({
+      id: EditorGraphIdentifier,
+      type: z.string().trim().min(1).max(NODE_TYPE_MAX_LENGTH).regex(NODE_TYPE_PATTERN),
+      config: EditorGraphJsonObject,
+      bindings: EditorGraphJsonObject,
+      timeoutMs: z.number().int().min(1).max(MAX_NODE_TIMEOUT_MS).optional(),
+      postDelayMs: z.number().int().min(0).max(WORKFLOW_NODE_MAX_POST_DELAY_MS).optional(),
+      messages: WorkflowNodeMessages.optional(),
+      retryPolicy: EditorGraphRetryPolicy.optional(),
+      errorPolicy: z.enum([NodeErrorPolicy.STOP, NodeErrorPolicy.ERROR_BRANCH]),
+      // Presentation metadata belongs to Studio. Preserve JSON properties without
+      // coupling validation/compilation to its canvas fields; IR omits this object.
+      editor: EditorGraphJsonObject,
+    })
+    .strict(),
+  callApiNodePreflight,
+);
 
 export const EditorGraphEdge = z
   .object({
@@ -121,7 +171,7 @@ export const ValidateEditorGraphInput = z
   .object({
     // The HTTP envelope only proves that a JSON object was supplied. The validation engine parses
     // the strict Editor Graph contract so graph-shape problems can be returned as 200 INVALID.
-    editorGraph: EditorGraphJsonObject,
+    editorGraph: parseCallApiJson(EditorGraphJsonObject, callApiGraphPreflight),
   })
   .strict();
 
@@ -139,7 +189,8 @@ export const WorkflowNodeDefinition = z
     editorHints: NodeDefinitionContract.shape.editorHints,
   })
   .strict()
-  .superRefine(validateFindItemDefinition);
+  .superRefine(validateFindItemDefinition)
+  .superRefine(validateCallApiDefinition);
 
 const WorkflowValidationDiagnosticPathSegment = z.union([
   z.string(),

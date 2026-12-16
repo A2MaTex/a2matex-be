@@ -7,9 +7,16 @@ import {
   NodeCategory,
   NodeOutputPort,
   SwitchOperator,
+  CALL_API_TYPE,
+  CALL_API_MIN_RUNTIME_VERSION,
+  CALL_API_BINDING_KEYS_FROM,
+  DEFAULT_CALL_API_TIMEOUT_MS,
+  CALL_API_MAX_ARTIFACT_BYTES,
+  CALL_API_MAX_RESPONSE_TEXT_BYTES,
 } from '../node-catalog.constant.ts';
 import type { NodeDefinitionType } from '../node-definition.model.ts';
 import { WorkflowBindingKind } from '../../../shared/constants/workflow-validation.constant.ts';
+import { CALL_API_CONFIG_SCHEMA } from '../call-api.model.ts';
 
 const EMPTY_OBJECT_SCHEMA: NodeDefinitionType['configSchema'] = {
   type: 'object',
@@ -253,5 +260,41 @@ export const FLOW_NODE_DEFINITIONS: NodeDefinitionType[] = [
     outputPorts: { ports: [SUCCESS_PORT, ERROR_PORT] },
     editorHints: {},
     capabilities: [],
+  },
+  {
+    type: CALL_API_TYPE,
+    name: 'Call API',
+    category: NodeCategory.UTILITY,
+    description:
+      'Send an external HTTPS request using workflow values or managed screenshot artifacts.',
+    runtimeHandler: CALL_API_TYPE,
+    minimumRuntimeVersion: CALL_API_MIN_RUNTIME_VERSION,
+    defaultTimeoutMs: DEFAULT_CALL_API_TIMEOUT_MS,
+    configSchema: CALL_API_CONFIG_SCHEMA,
+    inputSchema: {
+      ...EMPTY_OBJECT_SCHEMA,
+      properties: { requestPath: { type: 'string', minLength: 1 } },
+      required: ['requestPath'],
+      dynamicInputs: {
+        requestValue: {
+          bindingKeysFrom: [...CALL_API_BINDING_KEYS_FROM],
+          bindingKinds: ALL_BINDING_DEFINITIONS,
+        },
+      },
+    },
+    outputSchema: {
+      ...EMPTY_OBJECT_SCHEMA,
+      properties: {
+        statusCode: { type: 'integer', minimum: 200, maximum: 599 },
+        httpOk: { type: 'boolean' },
+        responseText: { type: 'string', maxLength: CALL_API_MAX_RESPONSE_TEXT_BYTES },
+        responseTruncated: { type: 'boolean' },
+        uploadedBytes: { type: 'integer', minimum: 0, maximum: CALL_API_MAX_ARTIFACT_BYTES },
+      },
+      required: ['statusCode', 'httpOk', 'responseText', 'responseTruncated', 'uploadedBytes'],
+    },
+    outputPorts: { ports: [SUCCESS_PORT, ERROR_PORT] },
+    editorHints: { bindingKinds: ALL_BINDING_KINDS },
+    capabilities: [CALL_API_TYPE],
   },
 ];

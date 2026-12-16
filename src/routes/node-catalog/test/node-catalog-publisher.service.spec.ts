@@ -1,7 +1,6 @@
 import { BASIC_NODE_DEFINITIONS } from '../definitions/basic-node-definitions.ts';
 import { NodeCatalogPublisherService } from '../node-catalog-publisher.service.ts';
 import { NodeCatalogRepo } from '../node-catalog.repo.ts';
-
 vi.mock('../node-catalog.repo.ts', () => ({
   NodeCatalogRepo: class NodeCatalogRepo {},
 }));
@@ -24,8 +23,8 @@ describe('NodeCatalogPublisherService', () => {
     });
 
     const payload = syncCatalog.mock.calls[0][0];
-    expect(payload.definitions).toHaveLength(19);
-    expect(payload.capabilities).toHaveLength(2);
+    expect(payload.definitions).toHaveLength(20);
+    expect(payload.capabilities).toHaveLength(3);
     payload.definitions.forEach(({ contentHash }: { contentHash: string }) => {
       expect(contentHash).toMatch(/^[0-9a-f]{64}$/);
     });

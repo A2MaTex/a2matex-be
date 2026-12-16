@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { FindItemConfigContract } from '../find-item.model.ts';
 import { WorkflowNodeDefinition } from '../../workflow-validation/workflow-validation.model.ts';
 import { readFileSync } from 'node:fs';
@@ -18,7 +19,34 @@ import {
   NodeInputObjectSchema,
   NodeObjectSchema,
 } from '../node-definition.model.ts';
-
+import {
+  CallApiConfigContract,
+  callApiConfigWithinEnvelope,
+  callApiInputs,
+  callApiLiteralBudgetsValid,
+  callApiResponseOutputs,
+  isCallApiOrigin,
+  isCallApiValueValid,
+  resolveCallApiPointer,
+} from '../call-api.model.ts';
+import {
+  CALL_API_TYPE,
+  CALL_API_MAX_CONFIG_BYTES,
+  CALL_API_MAX_JSON_DEPTH,
+  CALL_API_MAX_URL_BYTES,
+  CALL_API_MAX_TEXT_BODY_BYTES,
+} from '../node-catalog.constant.ts';
+import { CAPABILITY_DEFINITIONS } from '../definitions/capability-definitions.ts';
+import { EditorGraph } from '../../workflow-validation/workflow-validation.model.ts';
+import {
+  SaveProjectDraftInput,
+  ProjectDraftOutput,
+  GetProjectDraftOutput,
+} from '../../project-draft/project-draft.model.ts';
+import {
+  RuntimeIrNode,
+  CompileProjectDraftOutput,
+} from '../../workflow-compiler/workflow-compiler.model.ts';
 const readFixture = (name: string) =>
   JSON.parse(
     readFileSync(
@@ -47,11 +75,11 @@ describe('NodeDefinitionContract', () => {
     }
   });
 
-  it('validates all 19 predefined authoring nodes', () => {
+  it('validates all 20 predefined authoring nodes', () => {
     const result = NodeDefinitionCatalogContract.parse(BASIC_NODE_DEFINITIONS);
 
-    expect(result).toHaveLength(19);
-    expect(new Set(result.map(({ type }) => type)).size).toBe(19);
+    expect(result).toHaveLength(20);
+    expect(new Set(result.map(({ type }) => type)).size).toBe(20);
   });
 
   it('publishes the exact Read Text and combined Check Element contracts', () => {
@@ -410,3 +438,327 @@ function brokenValidationDefinition(value: (typeof BASIC_NODE_DEFINITIONS)[numbe
   const { type, configSchema, inputSchema, outputSchema, outputPorts, editorHints } = value;
   return { type, configSchema, inputSchema, outputSchema, outputPorts, editorHints };
 }
+
+// T33: keep contract acceptance near the other catalog node contracts.
+
+const httpFixture = JSON.parse(
+  readFileSync(
+    new URL('../../workflow-validation/test/fixtures/call-api-parity.json', import.meta.url),
+    'utf8',
+  ),
+);
+const httpConfig = () => structuredClone(httpFixture.editorGraph.nodes[2].config);
+
+describe('T33 Call API catalog and config', () => {
+  it('checks named JSON response fields, typed defaults and old config preservation', () => {
+    const base = httpConfig();
+    expect(CallApiConfigContract.parse(base)).not.toHaveProperty('responseFields');
+    const fields = [
+      { name: 'accessToken', pointer: '/data/accessToken', type: 'string', required: true },
+      {
+        name: 'errorMessage',
+        pointer: '/data/message/error/message',
+        type: 'string',
+        required: false,
+        defaultValue: '',
+      },
+      {
+        name: 'count',
+        pointer: '/items/0/count',
+        type: 'integer',
+        required: false,
+        defaultValue: 0,
+      },
+      {
+        name: 'approved',
+        pointer: '/a~1b/~0key',
+        type: 'boolean',
+        required: false,
+        defaultValue: false,
+      },
+    ];
+    const config = { ...base, responseFields: fields };
+    expect(CallApiConfigContract.safeParse(config).success).toBe(true);
+    expect([...callApiResponseOutputs(config)]).toEqual(
+      fields.map(({ name, type }) => [name, type]),
+    );
+    for (const field of [
+      { ...fields[0], name: 'statusCode' },
+      { ...fields[0], pointer: 'data.token' },
+      { ...fields[0], pointer: '/bad~2key' },
+      { ...fields[0], defaultValue: 'forbidden' },
+      { ...fields[1], defaultValue: null },
+      { ...fields[1], defaultValue: false },
+      { ...fields[2], defaultValue: 0.5 },
+      { ...fields[3], defaultValue: 1 },
+      { ...fields[0], name: 'invalid field' },
+      { ...fields[0], extra: true },
+    ])
+      expect(CallApiConfigContract.safeParse({ ...base, responseFields: [field] }).success).toBe(
+        false,
+      );
+    expect(
+      CallApiConfigContract.safeParse({ ...base, responseFields: [fields[0], fields[0]] }).success,
+    ).toBe(false);
+    expect(
+      CallApiConfigContract.safeParse({
+        ...base,
+        responseFields: [{ ...fields[0], required: false }],
+      }).success,
+    ).toBe(false);
+  });
+  it('publishes the exact sensitive Utility contract and rejects inconsistent frozen metadata', () => {
+    const entry = BASIC_NODE_DEFINITIONS.find((n) => n.type === CALL_API_TYPE)!;
+    expect(entry).toEqual(httpFixture.definition);
+    expect(entry).toMatchObject({
+      category: 'UTILITY',
+      minimumRuntimeVersion: '0.4.0',
+      defaultTimeoutMs: 30000,
+    });
+    expect(CAPABILITY_DEFINITIONS.find((c) => c.code === CALL_API_TYPE)).toMatchObject({
+      isSensitive: true,
+    });
+    expect(
+      WorkflowNodeDefinition.safeParse({
+        type: entry.type,
+        configSchema: entry.configSchema,
+        inputSchema: entry.inputSchema,
+        outputSchema: entry.outputSchema,
+        outputPorts: entry.outputPorts,
+        editorHints: entry.editorHints,
+      }).success,
+    ).toBe(true);
+    for (const key of [
+      'inputSchema',
+      'outputSchema',
+      'configSchema',
+      'editorHints',
+      'outputPorts',
+    ]) {
+      expect(NodeDefinitionContract.safeParse({ ...entry, [key]: {} }).success).toBe(false);
+    }
+    expect(NodeDefinitionContract.safeParse({ ...entry, capabilities: [] }).success).toBe(false);
+  });
+  it('checks discriminated bodies, JSON leaves, unique slots, field budgets and auth conflicts', () => {
+    const invalid: unknown[] = [];
+    const change = (edit: (c: ReturnType<typeof httpConfig>) => void) => {
+      const c = httpConfig();
+      edit(c);
+      invalid.push(c);
+    };
+    change((c) => {
+      c.method = 'GET';
+    });
+    change((c) => {
+      c.authorization = { type: 'NONE', inputKey: 'extra' };
+    });
+    change((c) => {
+      c.headers[0].name = 'Connection';
+    });
+    change((c) => {
+      c.headers.push({ name: 'x-batch-id', inputKey: 'other' });
+    });
+    change((c) => {
+      c.authorization = {
+        type: 'API_KEY',
+        placement: 'HEADER',
+        name: 'X-Batch-ID',
+        inputKey: 'token',
+      };
+    });
+    change((c) => {
+      c.query[1].inputKey = 'requestPath';
+    });
+    change((c) => {
+      c.body.slots[0].pointer = '/meta';
+    });
+    change((c) => {
+      c.body.slots[1].pointer = '/device';
+    });
+    change((c) => {
+      c.body.slots[0].pointer = '/meta/toString';
+    });
+    change((c) => {
+      c.query = Array.from({ length: 101 }, (_, i) => ({ name: 'tag', inputKey: 'v' + i }));
+    });
+    change((c) => {
+      c.extra = 'not supported';
+    });
+    for (const c of invalid) expect(CallApiConfigContract.safeParse(c).success).toBe(false);
+    const valid = httpConfig();
+    valid.body = {
+      type: 'JSON',
+      template: JSON.parse('{"a/b":{"~key":null},"__proto__":"data"}'),
+      slots: [{ pointer: '/a~1b/~0key', inputKey: 'value' }],
+    };
+    expect(CallApiConfigContract.parse(valid).body).toEqual(valid.body);
+    const saved = SaveProjectDraftInput.parse({
+      expectedVersion: 0,
+      editorGraph: httpFixture.editorGraph,
+      inputSchema: {},
+      runtimeIr: null,
+      validationSummary: {},
+    });
+    const loaded = ProjectDraftOutput.parse({
+      ...saved,
+      id: '22222222-2222-4222-8222-222222222222',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      version: 1,
+      contentHash: 'a'.repeat(64),
+      savedAt: new Date(),
+    });
+    expect(loaded.editorGraph).toEqual(httpFixture.editorGraph);
+    expect(z.toJSONSchema(SaveProjectDraftInput, { io: 'input' }).type).toBe('object');
+    expect(z.toJSONSchema(GetProjectDraftOutput, { io: 'output' }).type).toBe('object');
+    expect(z.toJSONSchema(CompileProjectDraftOutput, { io: 'output' }).type).toBe('object');
+
+    expect(resolveCallApiPointer(valid.body.template, '/__proto__')).toEqual({ value: 'data' });
+    expect(resolveCallApiPointer(['a'], '/01')).toBeUndefined();
+    expect(callApiInputs(CallApiConfigContract.parse(valid)).get('value')?.location).toBe('json');
+
+    // Same exact-limit probes as Runtime's existing Call API acceptance test.
+    const base = {
+      method: 'POST',
+      origin: 'https://api.example.com',
+      query: [],
+      headers: [],
+      authorization: { type: 'NONE' },
+      body: { type: 'NONE' },
+      responseMode: 'REQUIRE_2XX',
+    };
+    const literal = (value: unknown) => ({ kind: 'LITERAL', value });
+    const url = CallApiConfigContract.parse({
+      ...base,
+      query: [
+        { name: 'a', inputKey: 'first' },
+        { name: 'a', inputKey: 'second' },
+      ],
+    });
+    const suffix = '$&+:=@%21%27%28%29%2A~%20%25ti%E1%BA%BFng?a=%2A~+&a=%C4%91';
+    const padding = CALL_API_MAX_URL_BYTES - url.origin.length - 1 - suffix.length;
+    const form = CallApiConfigContract.parse({
+      ...base,
+      body: {
+        type: 'FORM',
+        fields: [
+          { name: 'a', inputKey: 'first' },
+          { name: 'a', inputKey: 'second' },
+        ],
+      },
+    });
+    for (const extra of [0, 1]) {
+      expect(
+        callApiLiteralBudgetsValid(url, {
+          requestPath: literal('/' + 'x'.repeat(padding + extra) + "$&+:=@!'()*~ %tiếng"),
+          first: literal('*~ '),
+          second: literal('đ'),
+        }),
+      ).toBe(extra === 0);
+      expect(
+        callApiLiteralBudgetsValid(form, {
+          requestPath: literal('/'),
+          first: literal(
+            'x'.repeat(CALL_API_MAX_TEXT_BODY_BYTES - 'a=%2A~+&a=%C4%91'.length + extra) + '*~ ',
+          ),
+          second: literal('đ'),
+        }),
+      ).toBe(extra === 0);
+    }
+    const json = CallApiConfigContract.parse({
+      ...base,
+      body: {
+        type: 'JSON',
+        template: { value: null, zero: -0 },
+        slots: [{ pointer: '/value', inputKey: 'value' }],
+      },
+    });
+    for (const value of ['<>&\u2028\u2029', 'tiếng 📷']) {
+      const encoded = JSON.stringify(value).replace(
+        /[<>&\u2028\u2029]/g,
+        (character) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'),
+      );
+      const size = Buffer.byteLength('{"value":,"zero":-0}' + encoded, 'utf8');
+      for (const extra of [0, 1]) {
+        expect(
+          callApiLiteralBudgetsValid(json, {
+            requestPath: literal('/'),
+            value: literal('x'.repeat(CALL_API_MAX_TEXT_BODY_BYTES - size + extra) + value),
+          }),
+        ).toBe(extra === 0);
+      }
+    }
+  });
+  it('bounds malformed/deep config before Zod, including save/validation envelopes and IR nodes', () => {
+    const c = httpConfig();
+    let nested: unknown = 0;
+    for (let i = 0; i < CALL_API_MAX_JSON_DEPTH; i++) nested = [nested];
+    c.body = { type: 'JSON', template: nested, slots: [] };
+    expect(callApiConfigWithinEnvelope(c)).toBe(true);
+    c.body.template = [nested];
+    expect(CallApiConfigContract.safeParse(c).success).toBe(false);
+    let deep: unknown = 'secret';
+    for (let i = 0; i < 10000; i++) deep = [deep];
+    c.body.template = deep;
+    const graph = structuredClone(httpFixture.editorGraph);
+    graph.nodes[2].config = c;
+    expect(EditorGraph.safeParse(graph).success).toBe(false);
+    expect(
+      SaveProjectDraftInput.safeParse({
+        expectedVersion: 0,
+        editorGraph: graph,
+        inputSchema: {},
+        runtimeIr: null,
+        validationSummary: {},
+      }).success,
+    ).toBe(false);
+    expect(
+      RuntimeIrNode.safeParse({
+        ...graph.nodes[2],
+        runtimeHandler: CALL_API_TYPE,
+        inputs: {},
+        timeoutMs: 30000,
+        retryPolicy: { maxAttempts: 1, delayMs: 0 },
+      }).success,
+    ).toBe(false);
+    const oversized = httpConfig();
+    oversized.body.template = 'ế'.repeat(CALL_API_MAX_CONFIG_BYTES);
+    expect(CallApiConfigContract.safeParse(oversized).success).toBe(false);
+    expect(
+      CallApiConfigContract.safeParse({ ...httpConfig(), origin: 'https://api.example.com:0' })
+        .success,
+    ).toBe(false);
+  });
+  it('preserves scalar types and exact Unicode, rejecting authority, malformed strings and injection', () => {
+    for (const origin of [
+      'http://api.example.com',
+      'https://api.example.com/',
+      'https://user@api.example.com',
+      'https://API.example.com',
+      'https://api.example.com:443',
+      'https://api.example.com/path',
+    ])
+      expect(isCallApiOrigin(origin)).toBe(false);
+    for (const origin of [
+      'https://api.example.com',
+      'https://api.example.com:8443',
+      'https://127.0.0.1',
+      'https://[2606:4700:4700::1111]',
+    ])
+      expect(isCallApiOrigin(origin)).toBe(true);
+    expect(isCallApiValueValid('ế📷', 'text')).toBe(true);
+    expect(isCallApiValueValid(false, 'json')).toBe(true);
+    expect(isCallApiValueValid(1.5, 'form')).toBe(true);
+    for (const [value, location] of [
+      ['//evil.example', 'path'],
+      ['/%?', 'path'],
+      ['\ud800', 'text'],
+      ['a\r\nb', 'header'],
+      ['', 'apiKeyHeader'],
+      [true, 'artifact'],
+      [null, 'json'],
+      [{}, 'json'],
+      [Number.MAX_SAFE_INTEGER + 1, 'query'],
+    ] as const)
+      expect(isCallApiValueValid(value, location)).toBe(false);
+  });
+});
