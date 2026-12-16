@@ -33,6 +33,7 @@ export type EntitlementUsageRow = {
   id: string;
   status: EntitlementStatusValue;
   expired: boolean;
+  notStarted: boolean;
   productStatus: ProductStatusType;
   productDeleted: boolean;
 };
@@ -150,6 +151,31 @@ export class EntitlementRepo {
 
   // Without the channel this returns whichever of the two rows the planner reaches first
   // once a customer holds both a purchase and a private share for the same Product.
+  // Ownership is the grant, but `ExecutionLease.entitlementId` is a NOT NULL FK, so a lease
+  // needs a row to point at. `OWNER_ACCESS` keeps it outside anything that revokes a share.
+  // The arbiter names all three key columns; fewer is a runtime 42P10.
+  async ensureOwnerAccess(input: { ownerId: string; productId: string }): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO "Entitlement" (
+        "customerId", "productId", "channel", "status", "grantSource",
+        "grantedById", "startsAt", "expiresAt", "grantSnapshot", "createdAt"
+      )
+      VALUES (
+        ${input.ownerId}::uuid,
+        ${input.productId}::uuid,
+        'PRIVATE'::"ReleaseChannel",
+        'ACTIVE'::"EntitlementStatus",
+        'OWNER_ACCESS'::"EntitlementGrantSource",
+        NULL,
+        now(),
+        NULL,
+        ${JSON.stringify({ schemaVersion: '1.0', reason: 'PUBLISHER_OWNERSHIP' })}::jsonb,
+        now()
+      )
+      ON CONFLICT ("customerId", "productId", "channel") DO NOTHING
+    `;
+  }
+
   async findByCustomerProductForUpdate(
     customerId: string,
     productId: string,
@@ -347,6 +373,7 @@ export class EntitlementRepo {
       SELECT e.id,
              e.status,
              (e."expiresAt" IS NOT NULL AND e."expiresAt" <= now()) AS expired,
+             (e."startsAt" > now()) AS "notStarted",
              p.status AS "productStatus",
              (p."deletedAt" IS NOT NULL) AS "productDeleted"
       FROM "Entitlement" e

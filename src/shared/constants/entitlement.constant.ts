@@ -7,13 +7,14 @@ export const EntitlementStatus = {
 
 export type EntitlementStatusValue = (typeof EntitlementStatus)[keyof typeof EntitlementStatus];
 
-// PRIVATE_SHARE always carries a null grantedById: the "Entitlement_granted_by_check"
-// constraint ties a non-null grantedById to ADMIN_GRANT in both directions, and an
-// invitation is claimed by its receiver rather than granted to them.
+// Both carry a null grantedById: "Entitlement_granted_by_check" ties a non-null value to
+// ADMIN_GRANT in both directions. OWNER_ACCESS is separate so revoking a share can never
+// reach the owner's own access — told apart by value, not by excluding a user id.
 export const EntitlementGrantSource = {
   ORDER: 'ORDER',
   ADMIN_GRANT: 'ADMIN_GRANT',
   PRIVATE_SHARE: 'PRIVATE_SHARE',
+  OWNER_ACCESS: 'OWNER_ACCESS',
 } as const;
 
 export type EntitlementGrantSourceValue =
@@ -43,6 +44,9 @@ export const EntitlementUsageDenyReason = {
   NOT_FOUND: 'NOT_FOUND',
   REVOKED: 'REVOKED',
   EXPIRED: 'EXPIRED',
+  // Invitations are the first grants whose startsAt can be in the future, so this reason
+  // only became reachable with the private channel.
+  NOT_STARTED: 'NOT_STARTED',
   PRODUCT_UNAVAILABLE: 'PRODUCT_UNAVAILABLE',
   PRODUCT_SUSPENDED: 'PRODUCT_SUSPENDED',
 } as const;

@@ -7,6 +7,7 @@ export type LockedProduct = {
   status: ProductStatusType;
   publisherUserId: string;
   publisherActive: boolean;
+  betaReleaseId: string | null;
   transactionNow: Date;
 };
 
@@ -31,10 +32,9 @@ export class ProductLockRepository {
     return this.prismaService.getClient();
   }
 
-  // "publisherActive" is carried out rather than filtered in: blocking a Publisher only
-  // flips PublisherAccount.status and soft-deletes their role, it never moves their
-  // Products off ACTIVE. Filtering here would make a blocked seller indistinguishable
-  // from a deleted Product, so the caller decides and logs the difference.
+  // "publisherActive" is carried out rather than filtered in: blocking a Publisher never
+  // moves their Products off ACTIVE, and filtering here would make a blocked seller
+  // indistinguishable from a deleted Product.
   async lockProduct(productId: string): Promise<LockedProduct | null> {
     const rows = await this.prisma.$queryRaw<
       {
@@ -42,11 +42,13 @@ export class ProductLockRepository {
         status: ProductStatusType;
         publisherUserId: string;
         publisherActive: boolean;
+        betaReleaseId: string | null;
         transactionNowMs: bigint | number | string;
       }[]
     >`
       SELECT p.id,
              p.status,
+             p."betaReleaseId",
              pa."userId" AS "publisherUserId",
              (pa.status = 'ACTIVE'::"PublisherAccountStatus" AND pa."deletedAt" IS NULL)
                AS "publisherActive",
@@ -64,6 +66,7 @@ export class ProductLockRepository {
           status: row.status,
           publisherUserId: row.publisherUserId,
           publisherActive: row.publisherActive,
+          betaReleaseId: row.betaReleaseId,
           transactionNow: fromEpochMs(row.transactionNowMs),
         }
       : null;

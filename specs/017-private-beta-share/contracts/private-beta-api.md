@@ -12,7 +12,7 @@ Tiền tố toàn cục `API_PREFIX` do `main.ts` đặt, không lặp lại ở
 
 | # | Method | Path | Scope | Permission |
 |---|---|---|---|---|
-| 1 | `POST` | `/submissions` | OWN | *đã có* — mở rộng thân yêu cầu |
+| 1 | `POST` | `/projects/:projectId/beta/build` | OWN | mới |
 | 2 | `GET` | `/projects/:projectId/beta` | OWN | mới |
 | 3 | `POST` | `/products/:productId/invitations` | OWN | mới |
 | 4 | `DELETE` | `/invitations/:invitationId` | OWN | mới |
@@ -32,24 +32,26 @@ quy chiếu về sản phẩm, và một dự án tương ứng đúng một s�
 
 ## 2. Tạo lượt dựng riêng tư
 
-### `POST /submissions`
+### `POST /projects/:projectId/beta/build`
 
-Route sẵn có, mở rộng thân yêu cầu bằng một trường phân biệt. Thân hiện tại **không đổi một
-ký tự** khi `type` vắng mặt hoặc bằng `PUBLIC`.
+> **Đã đổi so với bản đầu của tài liệu này.** Thiết kế ban đầu mở rộng `POST /submissions`
+> bằng một trường `type`. Bỏ, vì thân công khai đòi `productId` + `releaseRequest` +
+> `reviewContext` + header `Idempotency-Key` còn thân riêng tư đòi `projectId` +
+> `changelog`: hợp nhất thành một union sẽ bắt mỗi nhánh mang một nửa số trường vô nghĩa.
+> Xem bảng sai lệch của Phase 3 trong `tasks.md` (T049).
 
-**Thân yêu cầu — `type: "PRIVATE"`**
+**Thân yêu cầu** — `projectId` nằm ở **đường dẫn**, không nằm trong thân:
 
 ```jsonc
 {
-  "type": "PRIVATE",
-  "productId": "uuid | null",   // null = tự tạo sản phẩm từ projectId
-  "projectId": "uuid",          // bắt buộc khi productId là null
   "sourceDraftVersion": 7,
-  "releaseRequest": {
-    "changelog": "Sửa bước đăng nhập"   // không bắt buộc, mặc định "Beta build"
-  }
+  "changelog": "Sửa bước đăng nhập"   // không bắt buộc, mặc định "Beta build"
 }
 ```
+
+Thân là `.strict()`: gửi thêm bất kỳ khoá nào — kể cả `projectId` — trả `422` kèm tên khoá.
+Đây là điều cố ý, cùng lý do với đoạn ngay dưới: một trường bị bỏ qua lặng lẽ là một trường
+publisher tưởng đã đặt được.
 
 So với `type: "PUBLIC"`, thân riêng tư **không nhận**: `version`, `minimumLauncherVersion`,
 `minimumRuntimeVersion`, `reviewContext`. Gửi kèm các trường đó là lỗi xác thực, không phải bị

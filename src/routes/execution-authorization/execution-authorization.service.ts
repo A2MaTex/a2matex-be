@@ -773,9 +773,11 @@ export class ExecutionAuthorizationService {
   }
 
   private async resourceEligibility(userId: string, request: PackageBinding) {
-    if (!(await this.users.hasActiveCustomer(userId))) throw ExecutionAuthorizationDeniedException;
     const product = await this.products.lockProduct(request.productId);
     if (!product) throw ExecutionAuthorizationDeniedException;
+    // Ownership is read here but NOT yet acted on: whether it excuses the Customer gate
+    // depends on the release's channel, and the release has not been read yet.
+    const isOwner = product.publisherUserId === userId;
     const release = await this.releases.lockForAuthorization(request.releaseId);
     if (
       !release ||
@@ -787,11 +789,34 @@ export class ExecutionAuthorizationService {
       release.packageHash !== request.packageHash
     )
       throw ProductPackageUnavailableException;
+    // A retired beta stays PUBLISHED and enabled, so only the pointer rules it out (FR-022).
+    // Reported as unavailable rather than denied: it is a fact about the release, and saying
+    // "denied" here would leak whether the caller holds a grant.
+    if (release.type === ReleaseChannel.PRIVATE && release.id !== product.betaReleaseId)
+      throw ProductPackageUnavailableException;
+    // The Customer gate is excused ONLY for an owner reaching their own PRIVATE release
+    // (FR-049b). A Publisher buying their own public release is an ordinary customer. And
+    // the excuse covers the CUSTOMER role, never the person: a banned or soft-deleted user
+    // is refused on both paths.
+    const ownerPath = isOwner && release.type === ReleaseChannel.PRIVATE;
+    const eligible = ownerPath
+      ? await this.users.isActiveUser(userId)
+      : await this.users.hasActiveCustomer(userId);
+    if (!eligible) throw ExecutionAuthorizationDeniedException;
+    // Ownership is the grant, but a lease needs an Entitlement row to point at, so the
+    // owner's row is created on first use and then read back through the same path as
+    // everyone else's. Ownership only reaches the private channel: a Publisher buys their
+    // own public release like anyone else.
+    if (ownerPath)
+      await this.entitlements.ensureOwnerAccess({ ownerId: userId, productId: request.productId });
+    // The entitlement is looked up by the release's own channel, which is what keeps a
+    // private grant from unlocking a public release and the reverse (FR-023). Passing a
+    // fixed PUBLIC here would make the two channels interchangeable.
     const access = await this.entitlements.lockForAuthorization({
       userId,
       productId: request.productId,
       productStatus: product.status,
-      channel: ReleaseChannel.PUBLIC,
+      channel: release.type,
     });
     if (!access) throw ExecutionAuthorizationDeniedException;
     return { ...access, release };

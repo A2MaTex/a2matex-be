@@ -153,7 +153,7 @@ trạng thái `DRAFT`, bản phát hành mang `type = PRIVATE`, `Product.betaRel
 
 ### 3.7 — API và phân quyền
 
-- [ ] T049 [US1] Mở rộng thân yêu cầu `POST /submissions` nhận `type: "PRIVATE"` trong `src/routes/submission/submission.dto.ts` và controller tương ứng — thân hiện tại **không đổi một ký tự** khi `type` vắng mặt hoặc `PUBLIC`
+- [~] T049 [US1] **CỐ TÌNH KHÔNG LÀM** (xem bảng sai lệch Phase 3) — Mở rộng thân yêu cầu `POST /submissions` nhận `type: "PRIVATE"` trong `src/routes/submission/submission.dto.ts` và controller tương ứng — thân hiện tại **không đổi một ký tự** khi `type` vắng mặt hoặc `PUBLIC`
 - [x] T050 [US1] Viết route `GET /projects/:projectId/beta` trong `src/routes/private-beta/private-beta.controller.ts` trả `currentBeta`, `activeBuild`, `lastFailure` theo đúng hình dạng ở [contracts](./contracts/private-beta-api.md) mục 3 — `findings` trả **nguyên văn** từ `scanResult` đã lưu, cắt ở số lượng trần, không diễn giải lại
 - [x] T051 [US1] Seed permission cho route `GET /projects/:projectId/beta` trong `src/seed/create-permissions.ts` với scope `OWN` — Nguyên tắc II bắt seed nằm **trong cùng** thay đổi (FR-058)
 
@@ -173,20 +173,20 @@ trạng thái `DRAFT`, bản phát hành mang `type = PRIVATE`, `Product.betaRel
 **Kiểm độc lập**: Gửi lời mời tới tài khoản khác, chấp nhận bằng tài khoản đó, kiểm quyền kênh
 riêng tư được tạo đúng hai mốc và quyền kênh công khai của người đó (nếu có) **không bị động**.
 
-- [ ] T054 [P] [US2] Viết `src/routes/private-beta/private-beta.repo.ts` phần lời mời: tạo, tìm lời mời đang chờ theo `(receiverId, productId)`, khoá dòng để chấp nhận, liệt kê theo người nhận và theo sản phẩm
-- [ ] T055 [US2] Viết `POST /products/:productId/invitations` trong `src/routes/private-beta/private-beta.service.ts`: nhận `email` + `startsAt` + `expiresAt` **tuyệt đối**; từ chối email chưa đăng ký (FR-027), người nhận không có Customer account đang hoạt động (FR-028), tự mời chính mình (FR-029), sản phẩm chưa có bản dùng thử (FR-030), `expiresAt ≤ startsAt` hoặc trong quá khứ (FR-031) — **bốn mã lỗi 422 khác nhau**, không gộp
-- [ ] T056 [US2] Phản hồi tạo lời mời **không chứa email** người nhận (`src/routes/private-beta/private-beta.model.ts`) — trả lại biến route thành máy dò tài khoản
-- [ ] T057 [US2] Thêm giới hạn tần suất cho route tạo lời mời trong `src/routes/private-beta/private-beta.controller.ts` — route này cho biết một email có tồn tại trong hệ thống hay không
-- [ ] T058 [US2] Xử lý mời trùng trong `src/routes/private-beta/private-beta.service.ts`: cùng người cùng sản phẩm trả về lời mời đang treo (`200`) và gửi lại thư, **không** tạo bản ghi thứ hai; bắt lỗi khoá duy nhất bộ phận `Invitation_pending_receiver_product_key` và tải lại dòng thắng (FR-033)
-- [ ] T059 [P] [US2] Viết `GET /invitations/me` có phân trang trong `src/routes/private-beta/private-beta.controller.ts`, chỉ trả `status = PENDING` kèm tên người gửi, tên sản phẩm và hai mốc (FR-035)
-- [ ] T060 🔴 [US2] Viết `POST /invitations/:id/accept` trong `src/routes/private-beta/private-beta.service.ts`: khoá dòng lời mời **trước** khi đọc trạng thái; tạo quyền kênh riêng tư và chuyển `ACCEPTED` trong **cùng một giao dịch** (FR-036). Chấp nhận đồng thời chỉ tạo **một** quyền (FR-037); chấp nhận lại trả đúng kết quả cũ cho người nhận hợp lệ (FR-038); kiểm lại tư cách người nhận tại bước này (FR-039)
-- [ ] T061 🔴 [US2] Bản ghi quyền tạo ra phải có `channel = PRIVATE`, `grantSource = PRIVATE_SHARE`, **`grantedById = NULL`**, và `grantSnapshot = { schemaVersion, invitationId, senderId, productId, acceptedAt }`. `grantedById` phải rỗng vì `Entitlement_granted_by_check` là **tương đương hai chiều** — đã đo, ghi người gửi vào đó làm lệnh ghi hỏng lúc chạy ([R15](./research.md))
-- [ ] T062 [US2] Đường chấp nhận **không dùng lại** `EntitlementService.grant()` — phương thức đó ném `EntitlementProductNotActiveException` khi sản phẩm không `ACTIVE`, mà sản phẩm chỉ có bản dùng thử thì ở `DRAFT`. Tự ghi bản ghi quyền trong `src/routes/private-beta/private-beta.repo.ts` ([R13](./research.md))
-- [ ] T063 [US2] Khẳng định đường chấp nhận trong `src/routes/private-beta/private-beta.service.ts` **không** gọi sang `src/routes/order/`, `src/routes/wallet/` hay bất kỳ dịch vụ thương mại nào — không đơn hàng, không bút toán ví, không hoa hồng (FR-040)
-- [ ] T064 [P] [US2] Viết mẫu thư mời trong `src/shared/notification-templates/private-beta-invitation.email.tsx`: tên người gửi, tên sản phẩm, khoảng thời gian truy cập, và nói rõ workflow đã được **kiểm tự động**, **chưa** qua admin duyệt công khai. **Không** chứa khoá nội dung, liên kết tải, hay thông tin tài khoản nào khác (FR-055)
-- [ ] T065 [US2] Thêm phương thức gửi thư mời vào `src/shared/services/email.service.tsx` với `idempotencyKey = "private-beta-invite:<invitationId>"`, và gọi nó từ `src/routes/private-beta/private-beta.service.ts` cả khi tạo lời mời mới lẫn khi trả lại lời mời đang treo ở T058 (FR-034)
-- [ ] T066 [US2] Seed permission cho ba route `POST /products/:productId/invitations`, `GET /invitations/me`, `POST /invitations/:id/accept` trong `src/seed/create-permissions.ts`, scope `OWN`
-- [ ] T067 [US2] Chạy [quickstart.md](./quickstart.md) Bước 5d và **6a**: kiểm một người vừa mua vừa được mời có **đúng hai dòng** quyền, cả hai còn nguyên hạn, không dòng nào bị ghi đè (SC-007)
+- [x] T054 [P] [US2] Viết `src/routes/private-beta/private-beta.repo.ts` phần lời mời: tạo, tìm lời mời đang chờ theo `(receiverId, productId)`, khoá dòng để chấp nhận, liệt kê theo người nhận và theo sản phẩm
+- [x] T055 [US2] Viết `POST /products/:productId/invitations` trong `src/routes/private-beta/private-beta.service.ts`: nhận `email` + `startsAt` + `expiresAt` **tuyệt đối**; từ chối email chưa đăng ký (FR-027), người nhận không có Customer account đang hoạt động (FR-028), tự mời chính mình (FR-029), sản phẩm chưa có bản dùng thử (FR-030), `expiresAt ≤ startsAt` hoặc trong quá khứ (FR-031) — **bốn mã lỗi 422 khác nhau**, không gộp
+- [x] T056 [US2] Phản hồi tạo lời mời **không chứa email** người nhận (`src/routes/private-beta/private-beta.model.ts`) — trả lại biến route thành máy dò tài khoản
+- [x] T057 [US2] Thêm giới hạn tần suất cho route tạo lời mời trong `src/routes/private-beta/private-beta.controller.ts` — route này cho biết một email có tồn tại trong hệ thống hay không
+- [x] T058 [US2] Xử lý mời trùng trong `src/routes/private-beta/private-beta.service.ts`: cùng người cùng sản phẩm trả về lời mời đang treo (`200`) và gửi lại thư, **không** tạo bản ghi thứ hai; bắt lỗi khoá duy nhất bộ phận `Invitation_pending_receiver_product_key` và tải lại dòng thắng (FR-033)
+- [x] T059 [P] [US2] Viết `GET /invitations/me` có phân trang trong `src/routes/private-beta/private-beta.controller.ts`, chỉ trả `status = PENDING` kèm tên người gửi, tên sản phẩm và hai mốc (FR-035)
+- [x] T060 🔴 [US2] Viết `POST /invitations/:id/accept` trong `src/routes/private-beta/private-beta.service.ts`: khoá dòng lời mời **trước** khi đọc trạng thái; tạo quyền kênh riêng tư và chuyển `ACCEPTED` trong **cùng một giao dịch** (FR-036). Chấp nhận đồng thời chỉ tạo **một** quyền (FR-037); chấp nhận lại trả đúng kết quả cũ cho người nhận hợp lệ (FR-038); kiểm lại tư cách người nhận tại bước này (FR-039)
+- [x] T061 🔴 [US2] Bản ghi quyền tạo ra phải có `channel = PRIVATE`, `grantSource = PRIVATE_SHARE`, **`grantedById = NULL`**, và `grantSnapshot = { schemaVersion, invitationId, senderId, productId, acceptedAt }`. `grantedById` phải rỗng vì `Entitlement_granted_by_check` là **tương đương hai chiều** — đã đo, ghi người gửi vào đó làm lệnh ghi hỏng lúc chạy ([R15](./research.md))
+- [x] T062 [US2] Đường chấp nhận **không dùng lại** `EntitlementService.grant()` — phương thức đó ném `EntitlementProductNotActiveException` khi sản phẩm không `ACTIVE`, mà sản phẩm chỉ có bản dùng thử thì ở `DRAFT`. Tự ghi bản ghi quyền trong `src/routes/private-beta/private-beta.repo.ts` ([R13](./research.md))
+- [x] T063 [US2] Khẳng định đường chấp nhận trong `src/routes/private-beta/private-beta.service.ts` **không** gọi sang `src/routes/order/`, `src/routes/wallet/` hay bất kỳ dịch vụ thương mại nào — không đơn hàng, không bút toán ví, không hoa hồng (FR-040)
+- [x] T064 [P] [US2] Viết mẫu thư mời trong `src/shared/notification-templates/private-beta-invitation.email.tsx`: tên người gửi, tên sản phẩm, khoảng thời gian truy cập, và nói rõ workflow đã được **kiểm tự động**, **chưa** qua admin duyệt công khai. **Không** chứa khoá nội dung, liên kết tải, hay thông tin tài khoản nào khác (FR-055)
+- [x] T065 [US2] Thêm phương thức gửi thư mời vào `src/shared/services/email.service.tsx` với `idempotencyKey = "private-beta-invite:<invitationId>"`, và gọi nó từ `src/routes/private-beta/private-beta.service.ts` cả khi tạo lời mời mới lẫn khi trả lại lời mời đang treo ở T058 (FR-034)
+- [x] T066 [US2] Seed permission cho ba route `POST /products/:productId/invitations`, `GET /invitations/me`, `POST /invitations/:id/accept` trong `src/seed/create-permissions.ts`, scope `OWN`
+- [x] T067 [US2] Chạy [quickstart.md](./quickstart.md) Bước 5d và **6a**: kiểm một người vừa mua vừa được mời có **đúng hai dòng** quyền, cả hai còn nguyên hạn, không dòng nào bị ghi đè (SC-007)
 
 ---
 
@@ -199,13 +199,13 @@ bản của chính mình mà không cần lời mời.
 đúng sản phẩm được mời; tải gói và xin phiên chạy thành công; rồi kiểm cùng tài khoản đó
 **không** tải được gói của bản công khai cùng sản phẩm.
 
-- [ ] T068 🔴 [US3] Viết truy vấn thư viện bản dùng thử **RIÊNG** trong `src/routes/launcher/launcher.repo.ts` — **không sửa một ký tự** nào của `listForCustomer`. Hai nhánh hợp nhất: `INVITATION` (quyền `channel = PRIVATE`, `ACTIVE`, chưa thu hồi, `startsAt <= now < expiresAt`) và `OWNER` (caller sở hữu `PublisherAccount` của sản phẩm, **không cần** bản ghi quyền). Cả hai `JOIN ProductRelease ON pr.id = p."betaReleaseId"` nên chỉ bản hiện hành xuất hiện. **Không** lọc `p.status NOT IN ('DRAFT')` (FR-049)
-- [ ] T069 [US3] Áp cổng `hasActiveCustomer` **theo nhánh**, không ở đầu route, trong `src/routes/launcher/launcher.service.ts`: nhánh `INVITATION` giữ cổng, nhánh `OWNER` **bỏ qua**. Áp nguyên cổng đó sẽ khoá publisher ra khỏi thư viện beta của chính họ (FR-049b). Caller không thoả nhánh nào nhận danh sách **rỗng**, không phải `403`
-- [ ] T070 [US3] Viết route `GET /launcher/beta-products` trong `src/routes/launcher/launcher.controller.ts` trả `accessSource: "INVITATION" | "OWNER"` cùng `currentBeta` theo hình dạng ở [contracts](./contracts/private-beta-api.md) mục 6. Người vừa sở hữu vừa được mời chỉ thấy **một** mục, nhánh chủ sở hữu thắng
-- [ ] T071 🔴 [US3] Thêm nhánh gói riêng tư **ĐỨNG TRƯỚC** nhánh hiện tại trong `assertPackageFileAccess` tại `src/routes/static/static.controller.ts`: cho qua admin, cho qua chủ sở hữu sản phẩm, cho qua người giữ quyền `PRIVATE` còn hiệu lực **và** `release.id = product.betaReleaseId`; ngược lại `403`. Nhánh cũ cho qua **mọi** caller có scope khác `null` — tức mọi publisher — nên nhánh mới phải tự quyết định, không rơi xuống nhánh cũ ([R11](./research.md))
-- [ ] T072 🔴 [US3] Thêm phép đối chiếu kênh vào `resourceEligibility` tại `src/routes/execution-authorization/execution-authorization.service.ts:774`: `release.type = PRIVATE` thì đòi `access.channel = PRIVATE` **và** `release.id = product.betaReleaseId`; `release.type = PUBLIC` thì đòi `access.channel = PUBLIC`. Nhánh chủ sở hữu phải xử lý được `access` rỗng mà vẫn cho qua ([R10](./research.md))
-- [ ] T073 [US3] Seed permission cho `GET /launcher/beta-products` trong `src/seed/create-permissions.ts`, scope `OWN`
-- [ ] T074 🔴 [US3] **Test bắt buộc** — bốn tổ hợp cách ly kênh, mỗi tổ hợp chạy ở **cả hai cửa** (tải gói và cấp phiên chạy), tức **12 phép kiểm**, trong `src/routes/private-beta/test/channel-isolation.local.spec.ts`: quyền PUBLIC × bản công khai (qua), PUBLIC × bản dùng thử (chặn), PRIVATE × bản dùng thử hiện hành (qua), PRIVATE × bản dùng thử **cũ** (chặn), PRIVATE × bản công khai (chặn), **publisher khác × bản dùng thử của người ta (chặn)** — ca cuối dễ bỏ sót nhất ([quickstart.md](./quickstart.md) Bước 6)
+- [x] T068 🔴 [US3] Viết truy vấn thư viện bản dùng thử **RIÊNG** trong `src/routes/launcher/launcher.repo.ts` — **không sửa một ký tự** nào của `listForCustomer`. Hai nhánh hợp nhất: `INVITATION` (quyền `channel = PRIVATE`, `ACTIVE`, chưa thu hồi, `startsAt <= now < expiresAt`) và `OWNER` (caller sở hữu `PublisherAccount` của sản phẩm, **không cần** bản ghi quyền). Cả hai `JOIN ProductRelease ON pr.id = p."betaReleaseId"` nên chỉ bản hiện hành xuất hiện. **Không** lọc `p.status NOT IN ('DRAFT')` (FR-049)
+- [x] T069 [US3] Áp cổng `hasActiveCustomer` **theo nhánh**, không ở đầu route, trong `src/routes/launcher/launcher.service.ts`: nhánh `INVITATION` giữ cổng, nhánh `OWNER` **bỏ qua**. Áp nguyên cổng đó sẽ khoá publisher ra khỏi thư viện beta của chính họ (FR-049b). Caller không thoả nhánh nào nhận danh sách **rỗng**, không phải `403`
+- [x] T070 [US3] Viết route `GET /launcher/beta-products` trong `src/routes/launcher/launcher.controller.ts` trả `accessSource: "INVITATION" | "OWNER"` cùng `currentBeta` theo hình dạng ở [contracts](./contracts/private-beta-api.md) mục 6. Người vừa sở hữu vừa được mời chỉ thấy **một** mục, nhánh chủ sở hữu thắng
+- [x] T071 🔴 [US3] Thêm nhánh gói riêng tư **ĐỨNG TRƯỚC** nhánh hiện tại trong `assertPackageFileAccess` tại `src/routes/static/static.controller.ts`: cho qua admin, cho qua chủ sở hữu sản phẩm, cho qua người giữ quyền `PRIVATE` còn hiệu lực **và** `release.id = product.betaReleaseId`; ngược lại `403`. Nhánh cũ cho qua **mọi** caller có scope khác `null` — tức mọi publisher — nên nhánh mới phải tự quyết định, không rơi xuống nhánh cũ ([R11](./research.md))
+- [x] T072 🔴 [US3] Thêm phép đối chiếu kênh vào `resourceEligibility` tại `src/routes/execution-authorization/execution-authorization.service.ts:774`: `release.type = PRIVATE` thì đòi `access.channel = PRIVATE` **và** `release.id = product.betaReleaseId`; `release.type = PUBLIC` thì đòi `access.channel = PUBLIC`. Nhánh chủ sở hữu phải xử lý được `access` rỗng mà vẫn cho qua ([R10](./research.md))
+- [x] T073 [US3] Seed permission cho `GET /launcher/beta-products` trong `src/seed/create-permissions.ts`, scope `OWN`
+- [x] T074 🔴 [US3] **Test bắt buộc** — bốn tổ hợp cách ly kênh, mỗi tổ hợp chạy ở **cả hai cửa** (tải gói và cấp phiên chạy), tức **12 phép kiểm**, trong `src/routes/private-beta/test/channel-isolation.local.spec.ts`: quyền PUBLIC × bản công khai (qua), PUBLIC × bản dùng thử (chặn), PRIVATE × bản dùng thử hiện hành (qua), PRIVATE × bản dùng thử **cũ** (chặn), PRIVATE × bản công khai (chặn), **publisher khác × bản dùng thử của người ta (chặn)** — ca cuối dễ bỏ sót nhất ([quickstart.md](./quickstart.md) Bước 6)
 
 ---
 
@@ -217,13 +217,13 @@ hoặc thành công. Lỗi hạ tầng thoáng qua **không** sinh thư.
 **Kiểm độc lập**: Cho một workflow cố ý sai đi qua dây chuyền, kiểm thư đến đúng một lần kèm
 danh sách lỗi; giao lại cùng thông điệp và kiểm **không** có thư thứ hai.
 
-- [ ] T075 [P] [US4] Viết mẫu thư "workflow sai" trong `src/shared/notification-templates/private-beta-invalid.email.tsx` — kèm danh sách lỗi quét, cắt ở số lượng trần, **không** chứa khoá nội dung, thông tin xác thực, workflow thô hay email người được mời (FR-055)
-- [ ] T076 [P] [US4] Viết mẫu thư "đóng gói hỏng" trong `src/shared/notification-templates/private-beta-build-failed.email.tsx` — thông báo chung, không chi tiết kỹ thuật nội bộ
-- [ ] T077 [P] [US4] Viết mẫu thư "bản dùng thử sẵn sàng" trong `src/shared/notification-templates/private-beta-ready.email.tsx` — kèm số hiệu phiên bản
-- [ ] T078 [US4] Thêm ba phương thức gửi tương ứng vào `src/shared/services/email.service.tsx`, mỗi phương thức truyền `idempotencyKey = "private-beta:<submissionId>:<scanAttempt>:<loại thư>"` theo mẫu đã có ở `sendReportNotification` (FR-054)
-- [ ] T079 [US4] Gọi thư "workflow sai" và "sẵn sàng" từ `src/routes/private-beta/post-scan.service.ts`, gọi thư "đóng gói hỏng" từ chỗ xử lý `BuildOutcome.INVALID`. **KHÔNG** sửa `src/shared/infrastructure/queue/kafka/kafka.provider.ts` (quyết định #15)
-- [ ] T080 [US4] **Không** viết mẫu thư cho lỗi hạ tầng khi quét (FR-051). `ConsumedMessage` không mang số lượt thử và provider truyền đúng một đối tượng không đổi qua mọi lượt, nên không có cách nào biết lượt nào là cuối ([R7](./research.md)). Thêm một bình luận tại chỗ ghi lý do để người sau không "bổ sung cho đủ"
-- [ ] T081 [US4] Chạy [quickstart.md](./quickstart.md) Bước 8, **8a-bis**, 8a, 8b, **8c**: đặc biệt 8c — quét hỏng vì hạ tầng rồi bấm Build lại phải **được chấp nhận**, không trả `409` (FR-008c)
+- [x] T075 [P] [US4] Viết mẫu thư "workflow sai" trong `src/shared/notification-templates/private-beta-invalid.email.tsx` — kèm danh sách lỗi quét, cắt ở số lượng trần, **không** chứa khoá nội dung, thông tin xác thực, workflow thô hay email người được mời (FR-055)
+- [x] T076 [P] [US4] Viết mẫu thư "đóng gói hỏng" trong `src/shared/notification-templates/private-beta-build-failed.email.tsx` — thông báo chung, không chi tiết kỹ thuật nội bộ
+- [x] T077 [P] [US4] Viết mẫu thư "bản dùng thử sẵn sàng" trong `src/shared/notification-templates/private-beta-ready.email.tsx` — kèm số hiệu phiên bản
+- [x] T078 [US4] Thêm ba phương thức gửi tương ứng vào `src/shared/services/email.service.tsx`, mỗi phương thức truyền `idempotencyKey = "private-beta:<submissionId>:<scanAttempt>:<loại thư>"` theo mẫu đã có ở `sendReportNotification` (FR-054)
+- [x] T079 [US4] Gọi thư "workflow sai" và "sẵn sàng" từ `src/routes/private-beta/post-scan.service.ts`, gọi thư "đóng gói hỏng" từ chỗ xử lý `BuildOutcome.INVALID`. **KHÔNG** sửa `src/shared/infrastructure/queue/kafka/kafka.provider.ts` (quyết định #15)
+- [x] T080 [US4] **Không** viết mẫu thư cho lỗi hạ tầng khi quét (FR-051). `ConsumedMessage` không mang số lượt thử và provider truyền đúng một đối tượng không đổi qua mọi lượt, nên không có cách nào biết lượt nào là cuối ([R7](./research.md)). Thêm một bình luận tại chỗ ghi lý do để người sau không "bổ sung cho đủ"
+- [x] T081 [US4] Chạy [quickstart.md](./quickstart.md) Bước 8, **8a-bis**, 8a, 8b, **8c**: đặc biệt 8c — quét hỏng vì hạ tầng rồi bấm Build lại phải **được chấp nhận**, không trả `409` (FR-008c)
 
 ---
 
@@ -235,22 +235,22 @@ chạy để hết hạn tự nhiên.
 **Kiểm độc lập**: Gửi lời mời rồi huỷ, kiểm người nhận không chấp nhận được nữa; chấp nhận một
 lời mời khác rồi thu hồi, kiểm không xin được phiên chạy mới.
 
-- [ ] T082 [P] [US5] Viết `DELETE /invitations/:invitationId` trong `src/routes/private-beta/private-beta.controller.ts` — `204` khi thành công; `404` cho cả "không tồn tại" lẫn "không thuộc sản phẩm của caller" (dùng `403` sẽ xác nhận lời mời có thật); `409` khi đã chấp nhận (FR-041, FR-044)
-- [ ] T083 [P] [US5] Viết `GET /products/:productId/private-entitlements` có phân trang trong `src/routes/private-beta/private-beta.controller.ts`, **chỉ** trả dòng `channel = PRIVATE` — quyền đã mua của cùng người trên cùng sản phẩm không xuất hiện ở đây
-- [ ] T084 🔴 [US5] Viết `DELETE /products/:productId/private-entitlements/:entitlementId` trong `src/routes/private-beta/private-beta.service.ts`: thân yêu cầu bắt buộc `reason`, đặt `status = REVOKED` và ghi vết kiểm toán. Mệnh đề `404` **phải** gồm điều kiện `channel = PRIVATE` — thiếu nó, publisher thu hồi được quyền **đã mua** của khách hàng (FR-042)
-- [ ] T085 [US5] Khẳng định FR-043 chạy sẵn, **không** viết thêm: `evaluateUsage` tại `src/routes/entitlement/entitlement.service.ts:365` đã trả `REVOKED` và `lockForAuthorization` đã từ chối khi không `usable`. Phần "không ngắt phiên đang chạy" cũng miễn phí vì không có cơ chế ngắt nào tồn tại ([R10](./research.md)). Thêm ca kiểm chứng minh thay vì thêm code
-- [ ] T086 [US5] Seed permission cho ba route huỷ/liệt kê/thu hồi trong `src/seed/create-permissions.ts`, scope `OWN`
+- [x] T082 [P] [US5] Viết `DELETE /invitations/:invitationId` trong `src/routes/private-beta/private-beta.controller.ts` — `204` khi thành công; `404` cho cả "không tồn tại" lẫn "không thuộc sản phẩm của caller" (dùng `403` sẽ xác nhận lời mời có thật); `409` khi đã chấp nhận (FR-041, FR-044)
+- [x] T083 [P] [US5] Viết `GET /products/:productId/private-entitlements` có phân trang trong `src/routes/private-beta/private-beta.controller.ts`, **chỉ** trả dòng `channel = PRIVATE` — quyền đã mua của cùng người trên cùng sản phẩm không xuất hiện ở đây
+- [x] T084 🔴 [US5] Viết `DELETE /products/:productId/private-entitlements/:entitlementId` trong `src/routes/private-beta/private-beta.service.ts`: thân yêu cầu bắt buộc `reason`, đặt `status = REVOKED` và ghi vết kiểm toán. Mệnh đề `404` **phải** gồm điều kiện `channel = PRIVATE` — thiếu nó, publisher thu hồi được quyền **đã mua** của khách hàng (FR-042)
+- [x] T085 [US5] Khẳng định FR-043 chạy sẵn, **không** viết thêm: `evaluateUsage` tại `src/routes/entitlement/entitlement.service.ts:365` đã trả `REVOKED` và `lockForAuthorization` đã từ chối khi không `usable`. Phần "không ngắt phiên đang chạy" cũng miễn phí vì không có cơ chế ngắt nào tồn tại ([R10](./research.md)). Thêm ca kiểm chứng minh thay vì thêm code
+- [x] T086 [US5] Seed permission cho ba route huỷ/liệt kê/thu hồi trong `src/seed/create-permissions.ts`, scope `OWN`
 
 ---
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T087 🔴 Chạy [quickstart.md](./quickstart.md) Bước 9 — **không hồi quy luồng công khai**: submit công khai quét sạch vẫn dừng ở `READY_FOR_REVIEW` **chờ admin**, không tự chấp nhận; admin duyệt vẫn dựng và phát hành như trước; `GET /launcher/products` **không** thấy bản dùng thử; mua hàng vẫn tạo quyền `PUBLIC`/`ORDER`; đối soát doanh thu **không** thấy `PRIVATE_SHARE` (FR-057, SC-005, SC-009)
-- [ ] T088 Chạy `npm run test -- submission-review` — nhánh tự chấp nhận nằm ngay cạnh đường admin duyệt, sửa nhầm nhánh là bỏ mất bước duyệt của chợ mà không ai phát hiện cho tới khi một sản phẩm chưa duyệt lên chợ ([R5](./research.md))
-- [ ] T089 Chạy cổng chất lượng: `npm run lint`, `npm run test`, `npm run build`. Không dùng `--no-verify` (Nguyên tắc IV)
-- [ ] T090 Chạy lại [quickstart.md](./quickstart.md) Bước 5 trên bản `dist` (`npm run start:prod` + `npm run start:consumer:prod`) — `start:dev` dùng `tsx` không phát sinh siêu dữ liệu decorator nên **DTO không được xác thực**; nghiệm thu ở `start:dev` không chứng minh được gì về xác thực đầu vào ([R12](./research.md))
-- [ ] T091 🔴 Chạy `npm run seed:permissions` rồi **xoá cache role-permission** — thiếu bước xoá cache thì route mới trả `403` cho tất cả, kể cả admin. Trước khi seed trên môi trường có dữ liệu thật, chạy `SELECT path, method, scope FROM "Permission" WHERE path LIKE '%invitation%'` — permission trùng path là **cặp scope** (`NULL` = không giới hạn vs `OWN`), xoá nhầm là nâng quyền ([quickstart.md](./quickstart.md) Bước 12)
-- [ ] T092 Ghi báo cáo triển khai vào cuối `specs/017-private-beta-share/tasks.md` theo quy ước của repo: file đã sửa, hai migration và thứ tự áp, 8 permission mới, 9 route, lệnh kiểm thử và **kết quả thật** — không ghi "giả định pass"
+- [x] T087 🔴 Chạy [quickstart.md](./quickstart.md) Bước 9 — **không hồi quy luồng công khai**: submit công khai quét sạch vẫn dừng ở `READY_FOR_REVIEW` **chờ admin**, không tự chấp nhận; admin duyệt vẫn dựng và phát hành như trước; `GET /launcher/products` **không** thấy bản dùng thử; mua hàng vẫn tạo quyền `PUBLIC`/`ORDER`; đối soát doanh thu **không** thấy `PRIVATE_SHARE` (FR-057, SC-005, SC-009)
+- [x] T088 Chạy `npm run test -- submission-review` — nhánh tự chấp nhận nằm ngay cạnh đường admin duyệt, sửa nhầm nhánh là bỏ mất bước duyệt của chợ mà không ai phát hiện cho tới khi một sản phẩm chưa duyệt lên chợ ([R5](./research.md))
+- [x] T089 Chạy cổng chất lượng: `npm run lint`, `npm run test`, `npm run build`. Không dùng `--no-verify` (Nguyên tắc IV)
+- [x] T090 Chạy lại [quickstart.md](./quickstart.md) Bước 5 trên bản `dist` (`npm run start:prod` + `npm run start:consumer:prod`) — `start:dev` dùng `tsx` không phát sinh siêu dữ liệu decorator nên **DTO không được xác thực**; nghiệm thu ở `start:dev` không chứng minh được gì về xác thực đầu vào ([R12](./research.md))
+- [x] T091 🔴 Chạy `npm run seed:permissions` rồi **xoá cache role-permission** — thiếu bước xoá cache thì route mới trả `403` cho tất cả, kể cả admin. Trước khi seed trên môi trường có dữ liệu thật, chạy `SELECT path, method, scope FROM "Permission" WHERE path LIKE '%invitation%'` — permission trùng path là **cặp scope** (`NULL` = không giới hạn vs `OWN`), xoá nhầm là nâng quyền ([quickstart.md](./quickstart.md) Bước 12)
+- [x] T092 Ghi báo cáo triển khai vào cuối `specs/017-private-beta-share/tasks.md` theo quy ước của repo: file đã sửa, hai migration và thứ tự áp, 8 permission mới, 9 route, lệnh kiểm thử và **kết quả thật** — không ghi "giả định pass"
 
 ---
 
@@ -657,3 +657,1011 @@ sai, phép kiểm sai.
 | Dọn dẹp | 0 Product, 0 Static, 0 permission OWN |
 
 Sẵn sàng cho Phase 4 (US2 — mời và chấp nhận, 14 task).
+
+---
+
+## Kết quả Phase 4 — Mời và chấp nhận (2026-12-16)
+
+**66/92 task.** Build, lint, test, drift — xanh. **Chưa commit.**
+
+| Cổng | Kết quả |
+|---|---|
+| `npm run build` / `lint` | exit 0 |
+| `npm test` | **510 passed**, 0 failed |
+| `migrate diff` | `No difference detected` |
+
+### E2E chạy thật — 10 ca qua HTTP
+
+```text
+1  email chưa đăng ký            → 422 InvitationReceiverNotFound
+2  tự mời chính mình             → 422 InvitationSelfNotAllowed
+3  hết hạn trước bắt đầu         → 422 InvitationPeriodInvalid
+4  hợp lệ                        → 200, phản hồi KHÔNG chứa email
+5  mời trùng                     → cùng id, vẫn 1 dòng Invitation
+6  người nhận xem lời mời        → 1 mục, kèm tên người gửi + sản phẩm
+7  NGƯỜI KHÁC chấp nhận          → 404 (không tiết lộ lời mời có thật)
+8  người nhận chấp nhận          → 200, entitlement tạo ra
+9  chấp nhận lần hai             → CÙNG entitlementId, vẫn 1 dòng
+10 danh sách chờ sau khi nhận    → rỗng
+```
+
+Trạng thái sau khi chấp nhận:
+
+```text
+Entitlement  1 dòng | channel=PRIVATE | source=PRIVATE_SHARE | grantedById=NULL
+             startsAt=2026-12-16  expiresAt=2027-01-16   ← đúng hai mốc publisher nhập
+Invitation   status=ACCEPTED, acceptedAt có giá trị
+Order 0 | WalletTransaction 0                            ← FR-040, không bản ghi thương mại
+```
+
+### Một quyết định thiết kế khác với contracts
+
+**Giới hạn tần suất (T057)**: contracts §4 đòi chặn route này khỏi bị dùng làm máy dò tài
+khoản. Repo không có throttler khung, và cache provider chỉ có `Set/Get`, không có `INCR` —
+đếm bằng read-modify-write sẽ đua.
+
+Cài đặt làm hai việc, việc thứ hai mới là cái đóng được lỗ hổng:
+
+1. Giới hạn **20 lời mời mỗi publisher mỗi giờ**, đếm trên bảng `Invitation`.
+2. **Đảo thứ tự kiểm**: xác minh quyền sở hữu sản phẩm **trước** khi tra email.
+
+Việc (1) không chặn được dò email — lần tra hỏng không ghi dòng nào để đếm. Việc (2) mới là
+thứ thu hẹp bề mặt: chỉ **chủ của chính sản phẩm đang chia sẻ** mới đi đủ xa để đọc bốn mã 422
+phân biệt. Đã ghi lý do ngay tại chỗ trong `private-beta.constant.ts`.
+
+### Ghi chú
+
+- Thư mời gửi cả khi trả lại lời mời đang treo — publisher bấm lại là mong người nhận được
+  nhắc. `idempotencyKey = private-beta-invite:<invitationId>` giữ mỗi lời mời một thư.
+- Thư hỏng **không** làm hỏng yêu cầu: lời mời đã commit và hiện trong danh sách chờ.
+  Log e2e: 0 lỗi gửi thư.
+### Chạy lại Phase 4 từ đầu (2026-12-16)
+
+Chạy lại toàn bộ trên nền sạch. **10/10 ca tái lập đúng y nguyên**, kèm **ca 6a** mà lượt trước
+bỏ sót.
+
+**Ca 6a — một người vừa mua vừa được mời, cùng sản phẩm:**
+
+```text
+PUBLIC  | ORDER         | grantedById=NULL | hết hạn vĩnh viễn
+PRIVATE | PRIVATE_SHARE | grantedById=NULL | hết hạn 2027-01-16
+tổng: 2 dòng          ← SC-007 ở tầng HTTP
+Invitation vẫn ACCEPTED, ví người mua 100000 → 99000
+```
+
+Không dòng nào bị ghi đè, mỗi kênh giữ hạn riêng. Để dựng được ca này phải đưa sản phẩm từ
+`DRAFT` sang `ACTIVE` và thêm một offer — việc đó không đụng gì tới con trỏ beta.
+
+**Bẫy gặp lại khi chạy lại**: lượt mua đầu trả `403 Forbidden` trơn. Không phải thiếu quyền —
+bảng `Permission` có đủ — mà là **cache role-permission trong Redis không TTL** giữ ảnh chụp từ
+lần chạy trước, khi các dòng `OWN` đã bị xoá lúc dọn dẹp. `npm run seed:permissions` xoá cache
+là mua được ngay. Đúng cái bẫy đã ghi trong ghi chép vận hành của repo; đáng nhớ vì thông báo
+lỗi (`Forbidden` trơn, không mã) không chỉ về nguyên nhân.
+
+
+---
+
+## Kết quả Phase 5 — Cách ly kênh ở hai cửa (2026-12-16)
+
+**73/92 task.** Build, lint, test, drift — xanh. **Chưa commit.**
+
+| Cổng | Kết quả |
+|---|---|
+| `npm run build` / `lint` | exit 0 |
+| `npm test` | **510 passed**, 0 failed (36 skipped — gồm 13 ca cần DB thật) |
+| `migrate diff` | `No difference detected` |
+| App boot từ `dist` | ✅ `Mapped {/api/v1/launcher/beta-products, GET}`, 0 lỗi DI |
+| `GET /launcher/beta-products` không token | **401** — đã đăng ký và có canh, không phải 404 |
+
+### Xung đột FR-049b ↔ schema — chủ repo chốt
+
+FR-049b đòi publisher **chạy** được bản beta của mình **"không cần bất kỳ bản ghi quyền nào"**.
+Nhưng `ExecutionLease.entitlementId` là khoá ngoại **NOT NULL** trỏ vào `Entitlement`, và nó còn
+nằm trong **payload phiếu đã ký** (`signer.ts:164`) cùng **8 phép so khớp định danh** trên đường
+công khai. "Chạy mà không có bản ghi quyền" **không biểu diễn được** nếu không sửa đường công
+khai — đúng thứ plan cấm.
+
+Chủ repo chốt: **thêm giá trị enum `OWNER_ACCESS`**. Dòng quyền của chính chủ sở hữu được tạo
+**lúc dùng lần đầu**, `expiresAt = NULL`, idempotent nhờ khoá ba cột.
+
+**Ghi rõ để không ai hiểu nhầm**: đây là **sai lệch so với chữ của FR-049b**. Hệ thống **có**
+tạo bản ghi quyền cho chủ sở hữu; chỉ là publisher không phải làm gì để có nó.
+
+Lý do chọn `OWNER_ACCESS` thay vì dùng lại `PRIVATE_SHARE` là **Phase 7**: thu hồi lọc theo
+`grantSource`, nên quyền của chính chủ sở hữu nằm ngoài tầm với **bằng cấu trúc**, không phải
+bằng việc nhớ loại trừ một user id.
+
+### Kiểm đột biến — chứng minh test có răng
+
+Viết test rồi báo "7/7 PASS" không chứng minh gì nếu test không phân biệt được đúng/sai. Đã
+**cố tình phá từng cửa** rồi chạy lại:
+
+| Đột biến | Ca gãy |
+|---|---|
+| Bỏ phép đối chiếu kênh (`channel: release.type` → `PUBLIC` cứng) | ca **2, 3, 7** |
+| Cửa tải gói rơi về nhánh cũ (vô hiệu nhánh riêng tư) | ca **2, 3, 6** |
+| `evaluateUsage` chặn mọi trạng thái khác `ACTIVE` | ca **8, 9** |
+
+Ca **6** chỉ gãy ở đột biến thứ hai — đó đúng là lỗ hổng [R11](./research.md) mô tả: nhánh cũ
+cho qua **mọi** caller có scope khác `null`, tức mọi publisher. Nếu không có ca này, một
+publisher tải được gói beta của publisher khác mà không test nào kêu.
+
+### T074 — 9 ca × 2 cửa = **18 phép kiểm**, nhiều hơn 12 task đòi
+
+`src/routes/private-beta/test/channel-isolation.local.spec.ts`, chạy trên PostgreSQL thật
+(bỏ qua nếu thiếu `PRIVATE_BETA_TEST_DATABASE_URL`, theo đúng lệ của
+`execution-authorization.postgres.spec.ts`):
+
+```text
+1  quyền PUBLIC  × bản công khai          qua     qua
+2  quyền PUBLIC  × bản dùng thử           chặn    chặn
+3  quyền PRIVATE × bản dùng thử hiện hành qua     qua
+4  quyền PRIVATE × bản dùng thử CŨ        chặn    chặn
+5  quyền PRIVATE × bản công khai          chặn    chặn
+6  publisher KHÁC × beta của người ta     chặn    chặn   ← ca dễ bỏ sót nhất
+7  publisher CHỦ  × beta của chính mình   qua     qua    ← FR-049b, không cần quyền sẵn có
+8  quyền PRIVATE × beta của SP nháp       qua     qua    ← FR-049
+9  publisher CHỦ  × beta của SP nháp      qua     qua
+                                          ↑tải    ↑chạy
+```
+
+**Ca 8 và 9 suýt không tồn tại.** Bảy ca đầu đều dựng trên sản phẩm `ACTIVE` — nhưng sản phẩm
+chỉ có bản dùng thử **không bao giờ rời `DRAFT`** (FR-049), nên bảy ca đó kiểm đúng cái trạng
+thái mà tính năng này không dùng tới. Cả hai cửa đi qua `evaluateUsage(productStatus)`; đã đọc
+nguyên hàm để xác nhận nó **chỉ** chặn `SUSPENDED`, rồi thêm hẳn một sản phẩm `DRAFT` vào bộ
+dựng. Kiểm đột biến `SUSPENDED` → `!== ACTIVE` làm gãy **đúng ca 8 và 9**, không ca nào khác —
+nghĩa là trước đó không có ca nào phủ `DRAFT` ở hai cửa.
+
+Ca 7 còn kiểm luôn hệ quả: sau khi chạy, đúng **1** dòng `Entitlement` với
+`grantSource = OWNER_ACCESS`.
+
+### T068–T070 — thư viện beta, probe trên DB thật
+
+Truy vấn mới `listBetaForUser` **không chạm một ký tự** vào `listForCustomer`. 4/4 PASS:
+
+```text
+PASS  người được mời thấy đúng 1 mục, accessSource=INVITATION, entitlement có
+PASS  chủ sở hữu thấy qua quan hệ sở hữu, entitlement = null
+PASS  người lạ thấy danh sách rỗng
+PASS  con trỏ beta rời đi thì mục biến mất
+```
+
+Sản phẩm trong probe để `status = DRAFT` có chủ đích — **FR-049**, sản phẩm chỉ có bản dùng
+thử không bao giờ rời trạng thái đó. Thư viện công khai loại `DRAFT`; thư viện này thì không.
+
+Mỗi kết quả còn được đẩy qua `LauncherBetaListOutput.parse()` — đúng việc `@ZodResponse` làm
+lúc chạy thật, nên lệch hình dạng không thể lọt im lặng.
+
+### Bốn thứ sửa được nhờ đọc lại tài liệu, không phải nhờ build
+
+| # | Phát hiện | Hệ quả |
+|---|---|---|
+| 1 | **Chưa hề mở `contracts` mục 6.** Hình dạng đầu ra viết theo suy đoán. | Contract ghi `packageSize` là **số**; tôi viết `packageSizeBytes` là **chuỗi**. Build xanh, test xanh, và FE sẽ **âm thầm mất trường** — `marketplaceContract.js` là allowlist viết tay. Đã sửa khớp contract. |
+| 2 | Cổng `hasActiveCustomer` lệch nhau giữa danh sách và cửa tải gói | **Không phải lỗi**: contract mục 6 đoạn cuối chốt rõ cửa tải gói đặt nhánh riêng tư **trước** nên không bao giờ chạm cổng đó. Hệ quả được chấp nhận: khách hàng bị vô hiệu **mất khỏi danh sách** nhưng **vẫn tải được**. Ghi ra đây vì nó không hiển nhiên. |
+| 3 | Khoá JSON `minimumLauncherVersion` / `minimumRuntimeVersion` chưa từng được xác minh | `->>` trả NULL khi sai tên khoá, mà tôi lại `?? '0.0.0'` — đúng bằng giá trị Phase 3 hardcode. Sai tên khoá sẽ **không phân biệt được** với đúng tên. Đã đối chiếu `ReleaseRequestSnapshot`: phẳng ở gốc, tên đúng. |
+| 4 | `findPackageReleaseContext` thay `findProductIdByPackageStaticId` trên **đường công khai** | Hàm mới `JOIN` thêm hai bảng; trả NULL ở chỗ hàm cũ trả productId sẽ lật gói công khai từ "phải kiểm quyền" sang "khỏi kiểm". Đã đo: cả hai khoá ngoại **NOT NULL**, **0 dòng mồ côi** ⇒ tương đương. |
+
+### Hai thay đổi trên file dùng chung
+
+Đều **chỉ thêm cột đọc ra**, không đổi điều kiện lọc nào:
+
+- `product-lock.repo.ts` → `lockProduct` trả thêm `betaReleaseId` (Order và Entitlement cùng dùng)
+- `product-release.repo.ts` → `lockForAuthorization` chọn thêm `type`
+
+Một thay đổi **có** đổi thứ tự: `resourceEligibility` nay khoá `Product` **trước** cổng
+`hasActiveCustomer`, vì phải biết ai là chủ sở hữu mới quyết được có áp cổng hay không. Hệ quả:
+caller không phải khách hàng sẽ giữ khoá dòng `Product` một nhịp trước khi bị từ chối —
+**tranh chấp, không phải sai đúng**.
+
+### Còn nợ
+
+- **Quyền OWN cho PUBLISHER**: seeder tự quét controller nhưng **chỉ sinh scope NULL**. Dòng
+  `OWN` cho route mới đi theo quy trình riêng — đúng món nợ `feat/seed-permissions` còn treo.
+- **Cửa cấp phiên chạy chưa đi qua HTTP** — cần khoá runtime ký thật. Đã chứng minh ở tầng
+  service trên PostgreSQL thật (18 phép kiểm ở trên), chưa qua `POST /execution-authorization`.
+
+
+---
+
+## E2E HTTP đầy đủ cho Phase 5 (2026-12-16)
+
+App **và** consumer chạy từ `dist`, Kafka thật, gọi qua HTTP thật từ đầu đến cuối.
+**26/26 PASS.**
+
+```text
+đăng nhập 4 tài khoản                                     PASS
+tạo project (201) → lưu draft (200) → build beta (202)    PASS
+consumer phát hành 0.0.1-beta.1                           PASS
+gửi lời mời (200) → người nhận chấp nhận (200)            PASS
+
+THƯ VIỆN BETA
+  người được mời   200, 1 mục, accessSource=INVITATION, entitlement có
+                   packageSize=7865 (SỐ), minimumLauncherVersion có
+  CHỦ SỞ HỮU       200, 1 mục, accessSource=OWNER, entitlement=null
+  người lạ         200, 0 mục          ← rỗng, KHÔNG phải 403
+  publisher KHÁC   200, 0 mục          ← FR-049c
+thư viện CÔNG KHAI 200, 0 mục          ← bản beta không lọt sang
+
+CỬA TẢI GÓI
+  người được mời   200
+  CHỦ SỞ HỮU       200                 ← FR-049b, không cần quyền sẵn có
+  publisher KHÁC   403                 ← R11, cửa cũ sẽ cho qua
+  người lạ         403
+
+sản phẩm status=DRAFT, currentReleaseId=null, betaReleaseId có   ← FR-049
+Order = 0                                                        ← FR-040
+
+LƯỢT DỰNG THỨ HAI
+  con trỏ beta → 0.0.1-beta.2                                    PASS
+  người được mời thấy 0.0.1-beta.2 mà KHÔNG mời lại              ← FR-049a
+  vẫn đúng 1 lời mời, không cấp lại quyền
+  bản beta cũ: disabledAt có, packageStaticId=null               ← T048
+  tải gói beta CŨ: 404
+```
+
+### Đọc đúng hai con số
+
+**`minimumLauncherVersion = 0.0.0`** — đúng hằng số Phase 3 chốt, nên **lượt e2e này không
+phân biệt được** "đọc đúng khoá JSON" với "khoá sai, rơi về mặc định `0.0.0`". Thứ phân biệt
+được là probe thư viện: ở đó giá trị gieo vào là `1.2.0` và đọc ra đúng `1.2.0`.
+
+**Gói beta cũ trả `404`, không phải `403`** — và đó là 404 vì **tệp đã bị thu hồi**
+(T048 xoá mềm `Static`), **không phải** vì cửa từ chối. Sau thu dọn, `packageStaticId` về
+`NULL` nên `findPackageReleaseContext` không tìm thấy bản phát hành nào, nhánh riêng tư không
+chạy, và caller rơi xuống nhánh cũ vốn cho qua mọi scope khác `null`. Trường hợp cửa **thật sự
+từ chối** là bản beta đã bị thay thế mà **chưa** kịp thu dọn — đó là ca 4 của
+`channel-isolation.local.spec.ts`, trả `403` đúng nghĩa.
+
+Nói cách khác: bản beta cũ không với tới được vì **hai** lớp độc lập, và e2e chạm lớp thứ hai
+còn spec test chạm lớp thứ nhất.
+
+### Nợ permission hiện nguyên hình đúng như dự đoán
+
+Seeder chỉ sinh scope `NULL`, nên e2e phải **tự cấp 10 dòng permission scope `OWN`** cho
+PUBLISHER và CUSTOMER rồi xoá sạch lúc kết thúc. Cố tình **không** cấp scope `NULL`: cấp vậy
+là bật đường tắt admin trong cửa tải gói, và toàn bộ câu hỏi cách ly kênh sẽ không còn được
+kiểm nữa — ca "publisher khác" sẽ PASS vì lý do sai.
+
+Dọn dẹp sau khi chạy: 0 User, 0 Product, 0 Entitlement, 0 Invitation, 0 ProductRelease,
+0 Permission scope OWN. Cache permission đã xoá.
+
+
+---
+
+## Kết quả Phase 6 — Thư báo kết quả dựng bản (2026-12-16)
+
+**80/92 task.** Build, lint, test, drift — xanh. **Chưa commit.**
+
+| Cổng | Kết quả |
+|---|---|
+| `npm run build` / `lint` | exit 0 |
+| `npm test` | **524 passed** (+14), 0 failed |
+| `migrate diff` | `No difference detected` |
+| App + consumer boot từ `dist` | 0 lỗi DI |
+
+### Sai lệch so với T079, có chủ đích
+
+T079 ghi: gọi thư **"sẵn sàng"** từ `post-scan.service.ts`. Không làm được — lúc hậu-quét
+**gói chưa dựng**. FR-053 nói gửi thư "khi bản dùng thử **phát hành thành công**", nên thư đó
+thuộc về chỗ phát hành thật:
+
+| Thư | Chỗ gọi |
+|---|---|
+| workflow sai | `post-scan.service.ts`, nhánh `FAILED_VALIDATION`/`FAILED_COMPILATION` |
+| sẵn sàng | `product-release-build.service.ts`, khi outcome = `COMPLETED` |
+| đóng gói hỏng | cùng chỗ, khi outcome = `INVALID` |
+
+Hai chỗ gọi, không phải một. Cả hai chỉ **báo kết quả**; việc quyết định kênh và loại thư nằm
+trong `PrivateBetaBuildNotifier` — nên chốt chặn FR-056 (bản công khai không sinh thư) chỉ tồn
+tại ở **một** nơi.
+
+### Một lỗi thật tìm được khi chạy e2e, không có task nào
+
+**Ba phương thức gửi thư mới không kiểm `result.error`.** Resend báo từ chối **trong kết quả
+trả về**, không phải bằng cách ném. `sendReportNotification` có sẵn trong repo kiểm đúng điều
+này; tôi viết theo mẫu `sendPrivateBetaInvitation` — vốn **cũng thiếu**.
+
+Hệ quả: một lượt gửi bị từ chối trông **y hệt** một lượt gửi thành công. Notifier có
+`try/catch` nhưng không có gì để bắt. Lượt e2e đầu tiên phơi bày đúng chuyện này: log **trống
+trơn** trong khi khoá API cố tình sai.
+
+Đã thêm `sendOrThrow` và áp cho cả **bốn** phương thức, gồm cả thư mời của Phase 4 — cùng một
+lỗ hổng, và để lại một chỗ gửi thư âm thầm hỏng thì tệ hơn.
+
+### Ca "đóng gói hỏng" của quickstart KHÔNG tái hiện được theo cách quickstart ghi
+
+Quickstart Bước 8 ghi cách tạo ca này là *"chặn kho lưu trữ tới khi hết lượt"*. Đọc hết thân
+`build()` cho thấy **mọi** lỗi ném ra đều rơi vào `catch` và trả `BuildOutcome.RETRY`, không
+bao giờ `INVALID`. Nên kho lưu trữ sập — dù hết lượt thử — **không** sinh thư nào.
+
+Đây đúng **cùng một hạng giới hạn với FR-051**, chỉ ở một chặng sau: `ConsumedMessage` không
+mang số lượt thử, nên không chặng nào biết lượt giao nào là lượt cuối.
+
+`INVALID` thật sự xảy ra ở các điều kiện nghiệp vụ không cứu được: submission không tồn tại,
+chưa `APPROVED`, chưa `PASSED`, thiếu `runtimeIr`, bản phát hành đã bị vô hiệu,
+`NO_LONGER_ELIGIBLE`. Thư "đóng gói hỏng" phục vụ **những** ca đó — đúng chữ FR-052 ("thất bại
+**không cứu được**"), nhưng **không** đúng cách tái hiện mà quickstart mô tả. Đã ghi lý do ngay
+trong mã.
+
+### Lỗi thứ hai, do chính test cuối cùng lộ ra
+
+Wrapper `build()` gọi `await notifier.notifyReady(...)` trần. Notifier tự nuốt lỗi của nó, nên
+trên thực tế không ném — nhưng wrapper **phụ thuộc** vào điều đó. Nếu ai sau này bỏ `try/catch`
+trong notifier, một lượt dựng **đã xong** sẽ biến thành `RETRY` chỉ vì thư không gửi được.
+
+Phát hiện khi viết ca `thư hỏng không làm hỏng lượt dựng`: ca này **khẳng định ngược lại** với
+tên của chính nó (`rejects.toThrow()`). Đã thêm `.catch(() => {})` ở wrapper và sửa ca thành
+`resolves.toBe('INVALID')`.
+
+### T080 — vì sao KHÔNG có mẫu thư cho lỗi hạ tầng
+
+Ghi tại chỗ trong `post-scan.service.ts`, nhánh `default`. Lý do đầy đủ: thư ở đây buộc phải
+mang nghĩa "lượt quét đã bỏ cuộc", nhưng không gì tại điểm đó biết được điều ấy —
+`ConsumedMessage` không mang số lượt thử và provider trao **cùng một đối tượng** cho mọi lượt
+giao. Gửi mỗi lần `ERROR` nghĩa là publisher nhận một thư **mỗi lượt giao lại** cho một sự cố
+thoáng qua.
+
+### Kiểm chứng — ba tầng, mỗi tầng trả lời một câu hỏi khác
+
+**Tầng 1 — `build-notification.spec.ts`, 10 ca.** Notifier làm gì khi được gọi. Đếm số lần gọi,
+vì đó chính là thứ FR-054/FR-056 khẳng định.
+
+**Tầng 2 — `build-notification.local.spec.ts`, 4 ca, PostgreSQL thật.** Giá trị `type` đến từ
+**SQL thật**, không phải từ fake. Đây là nơi ca **"bản công khai không sinh thư nào"** được
+khẳng định **dương tính** — thứ mà quét log e2e không làm được, vì thiếu một dòng log không
+phải bằng chứng.
+
+**Tầng 3 — `build-outcome-wiring.spec.ts`, 4 ca.** Hai nửa trên có **gặp nhau** không. Ca này
+tồn tại vì e2e phủ được "ready" và "workflow sai" nhưng **chưa một lần** chạm "đóng gói hỏng".
+
+**Kiểm đột biến** (phá rồi chạy lại):
+
+| Đột biến | Ca gãy |
+|---|---|
+| Bỏ chốt chặn `type !== PRIVATE` | "không gửi thư nào cho bản công khai" (cả tầng 1 **và** tầng 2) |
+| Để `details` lọt vào thư | "bỏ details và nodeId" (cả hai tầng) |
+
+### E2E HTTP lượt một — 13/13 PASS
+
+App + consumer từ `dist`, Kafka thật. Chạy với **khoá Resend giả** để notifier vẫn chạy và vẫn
+ghi log, nhưng **không một lệnh gọi nào ra ngoài thật**.
+
+```text
+dựng workflow HỢP LỆ (202) → bản beta phát hành xong
+  notifier "ready" chạy                              ← FR-053
+  KHÔNG gửi thư "workflow sai"
+
+dựng workflow SAI (202) → REJECTED / FAILED_VALIDATION
+  notifier "workflow sai" chạy                       ← FR-050
+  KHÔNG gửi thư "sẵn sàng"
+  lượt hỏng không sinh ProductRelease
+
+8c — dựng cũ nằm lại PENDING_SCAN/ERROR
+  bấm Build lại được CHẤP NHẬN (202)                 ← FR-008c, 409 là hồi quy
+```
+
+Ca 8c dựng trạng thái `PENDING_SCAN/ERROR` **trực tiếp bằng SQL** thay vì chặn cơ sở dữ liệu
+như quickstart ghi. Đó chính xác là trạng thái một lỗi hạ tầng hết lượt thử để lại, và tái hiện
+được **đáng tin**, trong khi chặn DB giữa chừng thì không.
+
+**Một cái bẫy của chính phép kiểm**: lượt chạy đầu báo FAIL cho `FR-053` dù notifier **có**
+chạy. Notifier chạy **sau** khi `build()` trả về, nên dòng `ProductRelease` đã `PUBLISHED` một
+nhịp trước khi dòng log tồn tại. Đã đổi sang chờ có điều kiện; phép khẳng định **phủ định** thì
+vẫn đọc tức thì, và chỉ đặt sau khi ca dương tính tương ứng đã quan sát được.
+
+### E2E lượt hai — đóng nốt ca "đóng gói hỏng" (10/10, chạy 3 lượt)
+
+Món nợ ở trên **đã trả**. Chặn kho lưu trữ không tới được `INVALID`, nên lượt e2e này dựng điều
+kiện đó một cách **tất định**:
+
+```text
+dựng bản beta → phát hành bình thường
+  thư "sẵn sàng" đã gửi
+
+vô hiệu hoá bản phát hành (DISABLED)        ← đường DUY NHẤT build() trả INVALID chứ không RETRY
+phát LẠI thông điệp dựng bản qua Kafka      ← y hệt điều post-scan vẫn làm
+  notifier "đóng gói hỏng" chạy             ← FR-052
+  bản phát hành vẫn DISABLED, không bị dựng lại
+```
+
+Thông điệp được phát bằng `kafkajs` với **đúng phong bì** mà `post-scan.service.ts` dùng
+(`id`, `type`, `occurredAt`, `payload`), nên đây là cùng một đường mã mà hệ thống tự đi, không
+phải một lối tắt.
+
+**Chạy 3 lượt liên tiếp, 10/10 cả ba.** Lượt đầu tiên hỏng ở bước "lượt dựng đầu phát hành" mà
+**không sửa một dòng mã nào** rồi lại qua — nguyên nhân là consumer vẫn đang rebalance ngay sau
+khi khởi động, tức bẫy của chính bộ kiểm, không phải hành vi sản phẩm. Ghi lại vì một lượt
+PASS đơn lẻ sau một lượt FAIL không giải thích được thì không đáng tin.
+
+### Còn nợ
+
+- **Chưa gửi một thư thật nào.** Mọi phép kiểm chạy với khoá Resend giả hoặc fake, có chủ đích:
+  gửi thư là hành động ra ngoài, và địa chỉ trong e2e đều là tên miền không tồn tại. Thứ đã
+  chứng minh là **notifier chạy, đúng loại, đúng lượt dựng**; thứ chưa chứng minh là thư thật
+  đến hộp thư thật.
+
+
+---
+
+## Kết quả Phase 7 — Huỷ lời mời và thu hồi quyền (2026-12-16)
+
+**85/92 task.** Build, lint, test, drift — xanh. **Chưa commit.**
+
+| Cổng | Kết quả |
+|---|---|
+| `npm run build` / `lint` | exit 0 |
+| `npm test` | **524 passed**, 0 failed (52 skipped — gồm 25 ca cần DB thật) |
+| `migrate diff` | `No difference detected` |
+| E2E HTTP | **26/26 PASS**, chạy 2 lượt |
+
+### Ba route mới
+
+| Route | Chỗ đặt |
+|---|---|
+| `DELETE /invitations/:invitationId` | `invitation.controller.ts` — cạnh `accept`, không phải `private-beta.controller.ts` như T082 ghi: controller đó mount ở `projects`, route này ở `invitations` |
+| `GET /products/:productId/private-entitlements` | `private-entitlement.controller.ts` (mới, mount ở `products`) |
+| `DELETE /products/:productId/private-entitlements/:entitlementId` | cùng chỗ |
+
+Permission đã seed: 3 dòng, scope `NULL`. Dòng `OWN` vẫn là món nợ `feat/seed-permissions`.
+
+### T084 — ba điều kiện, không phải một
+
+Mệnh đề `404` của route thu hồi mang **ba** điều kiện, và **không điều kiện nào gãy lúc biên
+dịch** nếu biến mất:
+
+```text
+productId    thiếu → thu hồi được trên sản phẩm KHÔNG phải của mình
+channel      thiếu → thu hồi được quyền ĐÃ MUA của khách hàng      ← T084 cảnh báo cái này
+grantSource  thiếu → thu hồi chính quyền chủ sở hữu của mình, tự khoá mình ra
+```
+
+Điều kiện thứ ba **không có trong T084** — nó là hệ quả của quyết định `OWNER_ACCESS` ở Phase 5,
+và chính là lý do quyết định đó được chọn: chủ sở hữu nằm ngoài tầm với **bằng cấu trúc**.
+
+### Kiểm đột biến phát hiện test của chính tôi yếu
+
+Lượt kiểm đột biến đầu tiên: **bỏ `channel = PRIVATE` không làm gãy test nào.** Chín ca vẫn xanh.
+
+Lý do: `grantSource = PRIVATE_SHARE` đã loại mọi dòng mà một lượt mua sinh ra, nên hai điều
+kiện **trùng phủ** với mọi dữ liệu ứng dụng có thể tạo ra hôm nay. Ca "KHÔNG thu hồi được quyền
+đã mua" vẫn PASS — nhưng **vì lý do sai**.
+
+Cách duy nhất để chốt chặn kênh thật sự chịu tải là đưa vào một dòng mang **hình dạng ứng dụng
+không bao giờ viết** — `channel = PUBLIC` mà `grantSource = PRIVATE_SHARE` — rồi kiểm nó vẫn bị
+từ chối. Đó đúng là việc của một chốt chặn: trạng thái không ai định tạo ra mới là thứ nó phải
+bắt. Đã thêm 2 ca như vậy.
+
+Kiểm lại từng điều kiện một, **mỗi điều kiện nay làm gãy đúng một ca riêng**:
+
+| Bỏ điều kiện | Ca gãy |
+|---|---|
+| `channel = PRIVATE` | "chốt chặn KÊNH: dòng PUBLIC mang grantSource PRIVATE_SHARE vẫn bị từ chối" |
+| `grantSource = PRIVATE_SHARE` | "KHÔNG thu hồi được quyền chủ sở hữu của chính mình" |
+| `productId` | "đổi productId sang sản phẩm mình sở hữu cũng không với tới được" |
+
+**Một bẫy của chính phép kiểm đột biến**: lượt đầu tôi thay chuỗi theo thụt lề 10 dấu cách,
+trong khi câu lệnh thu hồi thụt 8 — nên chỉ câu lệnh *danh sách* bị đột biến, còn câu *thu hồi*
+không hề bị đụng tới. Kết quả "1 ca gãy" trông như đã chứng minh xong. Phải nhắm từng hàm một
+mới ra sự thật.
+
+### T085 — khẳng định sẵn có, nhưng không tin suông
+
+T085 nói FR-043 chạy sẵn, chỉ cần thêm ca kiểm. Đã thêm, và nó **chứng minh** thay vì nhắc lại.
+
+**Nửa đầu — chặn phiên MỚI:**
+
+```text
+trước thu hồi: lockForAuthorization(PRIVATE) trả về quyền
+sau  thu hồi: lockForAuthorization(PRIVATE) trả null      ← không viết thêm dòng mã nào
+```
+
+Và ở tầng HTTP:
+
+```text
+trước thu hồi: thư viện 1 mục, tải gói 200
+sau  thu hồi: thư viện 0 mục, tải gói 403
+```
+
+**Nửa sau — KHÔNG ngắt phiên đang chạy.** Báo cáo lượt đầu nhận rằng nửa này đúng sẵn vì
+"không có cơ chế ngắt nào tồn tại". Đó là một khẳng định **về mã nguồn**, và khẳng định thì
+phải kiểm — nên đã thêm một ca dựng hẳn một dòng `ExecutionLease` đang còn hạn, thu hồi, rồi
+đọc lại:
+
+```text
+phiếu vẫn còn, deletedAt NULL, expiresAt KHÔNG đổi    ← phiên đang chạy sống tiếp
+lockForAuthorization vẫn trả null                      ← phiên mới vẫn bị chặn
+```
+
+Hai nửa của FR-043 trong cùng một ca. **Kiểm đột biến**: thêm một câu `UPDATE "ExecutionLease"
+SET "deletedAt" = now()` vào đường thu hồi — đúng kiểu "dọn cho sạch" mà người sau dễ thêm —
+làm gãy đúng ca này và không ca nào khác.
+
+### E2E HTTP — 26/26, chạy 2 lượt
+
+```text
+HUỶ LỜI MỜI
+  publisher KHÁC huỷ              404   ← không phải 403; 403 xác nhận lời mời có thật
+  chủ sở hữu huỷ                  204
+  huỷ lần hai                     204   ← bấm lại không phải lỗi
+  người nhận chấp nhận bản đã huỷ 409
+  danh sách chờ                   0 mục
+  huỷ lời mời không tồn tại       404
+
+THU HỒI QUYỀN
+  huỷ lời mời ĐÃ chấp nhận        409   ← chỉ đường sang route thu hồi
+  danh sách quyền dùng thử        1 mục, quyền ĐÃ MUA không xuất hiện
+  publisher KHÁC xem danh sách    404
+  thu hồi quyền ĐÃ MUA            404   ← FR-042, và dòng đó VẪN ACTIVE
+  thu hồi thiếu reason            422
+  thu hồi quyền dùng thử          204, REVOKED + revokedById + reason + auditHistory +1
+  thu hồi lần hai                 409
+  chủ sở hữu vẫn tải được         200
+```
+
+### Hai chỗ nói rõ để không hiểu nhầm
+
+**Huỷ hai lần trả `204`, không phải `409`.** Contract chỉ quy định `409` cho lời mời **đã chấp
+nhận**. Một lời mời đã huỷ thì đang ở đúng trạng thái người gọi muốn, nên trả lỗi là phạt một
+cú bấm lại vô hại.
+
+**Ca cuối "quyền chủ sở hữu không bị thu hồi lây" PASS một cách rỗng.** Dòng `OWNER_ACCESS` chỉ
+được tạo ở **cửa cấp phiên chạy**, mà lượt e2e này chỉ chạm cửa tải gói — nên không có dòng nào
+để kiểm. Phần có sức nặng là ca ngay trên nó: chủ sở hữu vẫn tải được `200` sau khi quyền của
+người được mời đã bị thu hồi. Dòng `OWNER_ACCESS` thật thì được
+`revoke-guard.local.spec.ts` kiểm trên DB thật.
+
+
+---
+
+## Kết quả Phase 8 — Nghiệm thu và không hồi quy (2026-12-16)
+
+**91/92 task. Chưa commit.**
+
+Task còn lại là **T049**, cố tình **không** làm: nó yêu cầu mở rộng `POST /submissions` nhận
+`type: "PRIVATE"`, nhưng thân công khai đòi `productId` + `releaseRequest` + `reviewContext` +
+header `Idempotency-Key`, còn thân riêng tư đòi `projectId` + `changelog`. Hợp nhất thành một
+union sẽ bắt mỗi nhánh mang một nửa số trường vô nghĩa. Đã thay bằng route riêng
+`POST /projects/:projectId/beta/build` và ghi vào bảng sai lệch của Phase 3. **Ô này để trống
+có chủ đích, không phải bỏ sót.**
+
+### T087 — e2e không hồi quy luồng công khai, **25/25 PASS, chạy 2 lượt**
+
+Dựng trọn luồng công khai bên cạnh một luồng riêng tư, trên cùng một publisher, cùng app và
+consumer chạy từ `dist`:
+
+```text
+tạo sản phẩm công khai (201) → nộp submission CÔNG KHAI (201) → quét PASSED
+  FR-057: dừng ở READY_FOR_REVIEW — KHÔNG tự chấp nhận        ← hàng rào quan trọng nhất
+  chưa dựng gì khi chưa có admin (0 release)
+admin thấy nó trong hàng chờ (200) → admin duyệt (200)
+  bản phát hành PUBLISHED, type=PUBLIC
+  kênh công khai KHÔNG tự chuyển con trỏ: currentReleaseId=null
+publisher đề bạt (200) → con trỏ trỏ đúng bản vừa duyệt, betaReleaseId VẪN NULL
+
+bản dùng thử trên sản phẩm KHÁC cũng phát hành xong
+  bản riêng tư TỰ chấp nhận (APPROVED)        ← hai nhánh cạnh nhau, không lẫn
+  bản riêng tư KHÔNG lọt vào hàng chờ admin
+
+mua hàng (200) → quyền PUBLIC/ORDER                          ← SC-005
+thư viện công khai: 1 mục đã mua, KHÔNG có sản phẩm chỉ-có-beta
+bút toán ví: 2 dòng
+SC-009: 0 đơn hàng gắn với quyền riêng tư; sản phẩm chỉ-có-beta có 0 đơn hàng
+```
+
+**Một hành vi tôi suýt báo nhầm là lỗi.** Bản nháp đầu của phép kiểm khẳng định
+`currentReleaseId` phải trỏ vào bản vừa duyệt ngay sau khi admin bấm duyệt. Nó không trỏ — và
+**đó mới là đúng**: kênh công khai **không tự chuyển con trỏ**, một người thật đề bạt qua route
+quản lý (`PUT /products/:id/releases/current`). Dòng bình luận ngay tại chỗ trong
+`product-release-build.service.ts` nói rõ điều này; chỉ kênh riêng tư mới tự chuyển con trỏ.
+Phép kiểm đã sửa thành **hai** khẳng định: trước khi đề bạt con trỏ `NULL`, sau khi đề bạt mới
+trỏ — và `betaReleaseId` `NULL` ở cả hai thời điểm.
+
+### T088 — lưới an toàn mà task giả định **không tồn tại**
+
+`npx vitest run submission-review` → **No test files found**. Quét cả repo: **0 file spec nào
+nhắc tới `SubmissionReview`** (38 file spec, không file nào).
+
+Nghĩa là đường admin duyệt — đúng cái đường mà [R5](./research.md) cảnh báo nằm sát nhánh tự
+chấp nhận, và là đường tôi **đã sửa** ở Phase 3 (khoá cả ba đường admin về `type = PUBLIC`) —
+**không có một test đơn vị nào**. Toàn bộ trọng lượng dồn sang e2e của T087, và đó là lý do
+lượt chạy đó kiểm cả "admin thấy bản công khai" lẫn "admin KHÔNG thấy bản riêng tư".
+
+Không tự thêm test cho module ngoài phạm vi; ghi lại thành nợ.
+
+### T089 — cổng chất lượng
+
+| | |
+|---|---|
+| `npm run lint` | exit 0 — **0 error**, chỉ warning ở file không đụng tới |
+| `npm run build` | exit 0 |
+| `npm test` | **524 passed**, 0 failed, 52 skipped (các ca cần DB thật) |
+| `migrate diff` | `No difference detected` |
+
+Không dùng `--no-verify` ở bất kỳ bước nào.
+
+### T090 — nghiệm thu trên `dist`, không phải `start:dev`
+
+`start:prod` trong `package.json` **chính là** `node dist/main.js`, nên mọi lượt e2e của Phase
+5–8 đều đã chạy đúng trên bản `dist`. Điều T090 thật sự đòi là chứng minh **siêu dữ liệu
+decorator có được phát sinh**, vì `tsx` không phát sinh và DTO sẽ không được xác thực:
+
+```text
+POST /auth/login  {"account":"x","password":"y","khoaLa":1}
+→ 422  Unrecognized key: "khoaLa"      ← .strict() có hiệu lực ⇒ metadata có phát sinh
+       Too small: expected string to have >=6 characters
+```
+
+Và hai lần xác thực thật trên **route mới** đã quan sát được trong e2e:
+`422 Error.OrderIdempotencyKeyRequired`, `422` khi thu hồi thiếu `reason`.
+
+App + consumer boot từ `dist`: **0 lỗi DI**, 2 consumer Kafka lên.
+
+### T091 — seed permission và cache
+
+**Soi TRƯỚC khi seed** (bắt buộc, vì permission trùng path là **cặp scope**):
+
+```text
+9 dòng, TẤT CẢ scope = NULL. Không có dòng OWN nào ⇒ không có cặp nào để xoá nhầm.
+```
+
+Và seeder chỉ đọc/ghi `where: { scope: null }` (`create-permissions.ts:197, 267, 280`), nên
+trên môi trường có dữ liệu thật các dòng `OWN` **nằm ngoài tầm với của nó**. Đây là điều cần
+kiểm trước khi chạy trên prod, không phải điều để suy đoán.
+
+Seed chạy xong, `Cleared role permission cache`, Redis còn 0 khoá `role_permissions:*`.
+
+**Bẫy này đã cắn thật trong lúc làm Phase 8**: lượt e2e đầu trả `403 Forbidden` trơn ở route đề
+bạt bản phát hành. Không phải thiếu quyền — bảng `Permission` có đủ — mà là cache Redis **không
+TTL** giữ ảnh chụp từ lượt chạy trước, khi các dòng `OWN` đã bị xoá lúc dọn dẹp. Phải xoá cache
+**trong bước dựng nền**, không phải sau.
+
+---
+
+## T092 — BÁO CÁO TRIỂN KHAI
+
+### Hai lệnh deploy và **thứ tự bắt buộc**
+
+```text
+1. npx prisma migrate deploy      ← ba migration, theo đúng thứ tự tên
+2. thay container app / consumer / cron
+3. npm run seed:permissions       ← PHẢI chạy, và nó tự xoá cache role-permission
+```
+
+### Ba migration, không phải hai
+
+| Thứ tự | Tên | Nội dung | Vì sao tách |
+|---|---|---|---|
+| 1 | `20261216090000_private_beta_enum_value` | `ADD VALUE 'PRIVATE_SHARE'` | PostgreSQL từ chối dùng giá trị enum vừa thêm **trong cùng giao dịch**, mà Prisma bọc mỗi migration trong một giao dịch |
+| 2 | `20261216100000_private_beta` | cột, chỉ mục, bảng `Invitation`, đổi khoá duy nhất `Entitlement` | viết **idempotent** (`IF NOT EXISTS`, `DO $$ … EXCEPTION`) sau khi lần áp đầu hỏng giữa chừng |
+| 3 | `20261216110000_owner_access_enum_value` | `ADD VALUE 'OWNER_ACCESS'` | cùng lý do với (1); thêm ở Phase 5 theo quyết định của chủ repo |
+
+Plan ghi "hai migration" — **sai, có ba**. Cái thứ ba sinh ra từ xung đột FR-049b ↔ schema phát
+hiện ở Phase 5.
+
+### Rủi ro deploy CHƯA xử lý
+
+Migration (2) đổi khoá duy nhất `Entitlement` từ 2 cột sang 3. Giữa lúc migration chạy xong và
+lúc container app mới lên, **app cũ vẫn đang chạy** với mệnh đề `ON CONFLICT` hai cột ⇒ **mọi
+lượt mua hàng trả lỗi**. Cửa sổ này do thứ tự deploy bắt buộc tạo ra và **không** khử được bằng
+cách xếp lại câu lệnh.
+
+Khử thật sự cần deploy hai nhịp: nhịp 1 thêm khoá ba cột **nhưng giữ cả khoá hai cột** rồi lên
+app mới; nhịp 2 mới bỏ khoá hai cột. **Chưa làm — cần chủ repo quyết.**
+
+### 9 permission mới (không phải 8 như T092 ghi)
+
+```text
+POST   /api/v1/projects/:projectId/beta/build
+GET    /api/v1/projects/:projectId/beta
+POST   /api/v1/products/:productId/invitations
+GET    /api/v1/invitations/me
+POST   /api/v1/invitations/:invitationId/accept
+DELETE /api/v1/invitations/:invitationId
+GET    /api/v1/products/:productId/private-entitlements
+DELETE /api/v1/products/:productId/private-entitlements/:entitlementId
+GET    /api/v1/launcher/beta-products
+```
+
+Bảng route trong contracts đánh số 8 dòng rồi tả route thư viện beta ở một mục riêng; cộng lại
+là **9**. Seeder sinh cả 9 ở scope `NULL`. **Dòng `OWN` cho PUBLISHER/CUSTOMER chưa có** — đi
+theo quy trình riêng của repo (`feat/seed-permissions`). **Thiếu bước đó thì cả 9 route trả 403
+cho người dùng thật.** Mọi lượt e2e đều phải cấp tay rồi xoá.
+
+### File đã sửa (26) và thêm mới (11)
+
+```text
+SỬA
+  prisma/schema.prisma
+  src/entities/entitlement.model.ts
+  src/shared/constants/entitlement.constant.ts
+  src/shared/services/email.service.tsx
+  src/shared/repositories/product-lock.repo.ts          (+betaReleaseId)
+  src/shared/repositories/product-release.repo.ts       (+type, con trỏ beta, thu hồi gói)
+  src/shared/repositories/static.repo.ts                (+findPackageReleaseContext)
+  src/routes/entitlement/entitlement.repo.ts            (4 chỗ SQL thô + ensureOwnerAccess)
+  src/routes/entitlement/entitlement.service.ts
+  src/routes/execution-authorization/execution-authorization.service.ts
+  src/routes/launcher/{repo,service,controller,model,dto}.ts
+  src/routes/static/static.controller.ts                (nhánh gói riêng tư ĐỨNG TRƯỚC)
+  src/routes/product-release/services/product-release-build.service.ts
+  src/routes/product-release/product-release.module.ts
+  src/routes/private-beta/{service,repo,model,dto,constant,module,post-scan}.ts
+  src/routes/submission/submission.repo.ts, scan/submission-scanner.service.ts
+  src/routes/submission-review/submission-review.repo.ts
+  src/consumer/handlers/submission-scan.handler.ts
+
+THÊM
+  src/shared/constants/release-channel.constant.ts
+  src/routes/private-beta/{controller,error,invitation.controller,invitation.service}.ts
+  src/routes/private-beta/{build-notification,private-entitlement.controller}.ts
+  src/shared/notification-templates/private-beta-{invitation,invalid,build-failed,ready}.email.tsx
+  prisma/migrations/2026121609/10/11*
+```
+
+### Lệnh kiểm thử và KẾT QUẢ THẬT
+
+| Lệnh | Kết quả |
+|---|---|
+| `npm run build` | exit 0 |
+| `npm run lint` | exit 0, 0 error |
+| `npm test` | **524 passed**, 0 failed, 52 skipped |
+| `npx prisma migrate diff …` | `No difference detected` |
+| `npm run seed:permissions` | 9 permission, cache đã xoá |
+
+**Các bộ cần DB thật** (chạy với `PRIVATE_BETA_TEST_DATABASE_URL`):
+
+| Bộ | Kết quả |
+|---|---|
+| `channel-isolation.local.spec.ts` | **9 ca × 2 cửa = 18 phép kiểm**, PASS |
+| `revoke-guard.local.spec.ts` | **12/12** |
+| `build-notification.local.spec.ts` | **4/4** |
+| `beta-library.probe.spec.ts` | **4/4** |
+
+**E2E HTTP** (app + consumer từ `dist`, Kafka thật):
+
+| Lượt | Kết quả |
+|---|---|
+| Phase 1–2 mua hàng + 3 đường ghi quyền | PASS, đơn `PAID`, ví 100000→99000 |
+| Phase 3 dựng bản riêng tư + T052/T053 | PASS, 7/7 chốt chặn con trỏ |
+| Phase 4 mời và chấp nhận | **10/10**, chạy 2 lượt |
+| Phase 5 thư viện + hai cửa | **26/26** |
+| Phase 6 thư báo kết quả | **13/13** |
+| Phase 6b thư "đóng gói hỏng" | **10/10**, chạy 3 lượt |
+| Phase 7 huỷ và thu hồi | **26/26**, chạy 2 lượt |
+| Phase 8 không hồi quy công khai | **25/25**, chạy 2 lượt |
+
+Không có dòng nào ở trên là "giả định pass". Mỗi con số là một lượt chạy thật trên DB local,
+và dữ liệu kiểm thử đã dọn sạch sau mỗi lượt.
+
+### Những gì CHƯA chứng minh
+
+1. **Chưa gửi một thư thật nào.** Mọi lượt chạy với khoá Resend giả hoặc fake — gửi thư là
+   hành động ra ngoài và địa chỉ trong e2e đều là tên miền không tồn tại.
+2. **Cửa cấp phiên chạy chưa đi qua HTTP** — cần khoá runtime ký thật. Đã chứng minh ở tầng
+   service trên PostgreSQL thật (18 phép kiểm).
+3. **Thư "đóng gói hỏng" chỉ chạm được qua một điều kiện `INVALID` nghiệp vụ**, không phải
+   bằng cách chặn kho lưu trữ như quickstart mô tả — vì mọi lỗi ném ra đều trả `RETRY`.
+4. **`submission-review` không có test đơn vị nào** (T088).
+5. **Rủi ro cửa sổ `ON CONFLICT` lúc deploy** — cần chủ repo quyết deploy một nhịp hay hai.
+
+
+---
+
+## Nghiệm thu LIỀN MẠCH — một lượt, một bộ dữ liệu, bản mã cuối (2026-12-16)
+
+**53/53 PASS, chạy 3 lượt liên tiếp.**
+
+### Vì sao cần lượt này
+
+Tám lượt e2e trước đó, mỗi lượt một phase, mỗi lượt **tự dựng nền rồi tự dọn**. Không lượt nào
+đi liền từ đầu đến cuối. Nặng hơn: e2e của **Phase 3 và Phase 4 chạy trên bản mã cũ hơn** —
+trước khi Phase 6 sửa `email.service` (đụng **cả thư mời của Phase 4**) và Phase 5/7 sửa hai
+cửa. Chúng được phủ lại *gián tiếp* bởi các lượt sau, nhưng "gián tiếp" không phải "đã chạy".
+
+Lượt này kể cả câu chuyện trong **một** lượt, trên **một** bộ dữ liệu, với app và consumer chạy
+từ `dist` của bản mã cuối cùng.
+
+### Chín chặng
+
+```text
+1  dựng bản dùng thử v1 → phát hành, thư "sẵn sàng", sản phẩm vẫn DRAFT/slug NULL
+2  mời: email lạ 422 · tự mời 422 · publisher khác 404 · hợp lệ 200 (không lộ email) · trùng → cùng id
+3  chấp nhận: người khác 404 · đúng người 200 PRIVATE · lần hai cùng entitlementId
+   thư viện 1 mục INVITATION · tải gói: mời 200, publisher khác 403, người lạ 403, CHỦ SỞ HỮU 200
+4  dựng v2 → người được mời TỰ thấy v2, vẫn 1 lời mời, gói cũ bị thu hồi, tải bản mới 200
+5  dựng hỏng → REJECTED/FAILED_VALIDATION, thư "workflow sai", KHÔNG thư "sẵn sàng", 0 release
+6  huỷ lời mời: publisher khác 404 · chủ sở hữu 204 · người đó chấp nhận 409 · thư viện rỗng
+7  LUỒNG CÔNG KHAI song song: dừng READY_FOR_REVIEW · admin thấy bản công khai, KHÔNG thấy
+   bản riêng tư nào · duyệt 200 · type=PUBLIC · đề bạt 200 · mua 200 → PUBLIC/ORDER ·
+   thư viện công khai có sản phẩm đã mua, KHÔNG có sản phẩm chỉ-có-beta ·
+   người mua KHÔNG thấy gì trong thư viện beta
+8  thu hồi: quyền ĐÃ MUA → 404 và VẪN ACTIVE · quyền dùng thử → 204 ·
+   thư viện rỗng · tải gói 403 · CHỦ SỞ HỮU vẫn 200
+9  trạng thái cuối: PUBLIC/ORDER/ACTIVE + PRIVATE/PRIVATE_SHARE/REVOKED ·
+   sản phẩm beta vẫn DRAFT, currentReleaseId NULL, betaReleaseId = v2 ·
+   sản phẩm chợ currentReleaseId trỏ đúng, betaReleaseId NULL · 0 đơn hàng cho sản phẩm beta
+```
+
+Chặng 7 là điểm mà hai kênh **đứng cạnh nhau trong cùng một lượt chạy**, cùng một publisher,
+cùng một admin — thứ mà tám lượt tách rời trước đó không dựng được. Dòng "admin KHÔNG thấy bản
+nào riêng tư" kiểm **cả ba** submission riêng tư (v1, v2, lượt hỏng) trong cùng một truy vấn
+hàng chờ.
+
+Sau mỗi lượt: 0 User lạ, 0 Product, 0 Submission, 0 Entitlement, 0 Invitation, 0 Order,
+0 Static `.a2m`, 0 permission `OWN`.
+
+### Những gì lượt này VẪN không chạm
+
+Không đổi so với danh sách ở T092, và lượt liền mạch không thu hẹp được cái nào:
+
+1. **Chưa gửi một thư thật nào** — khoá Resend giả, có chủ đích.
+2. **Cửa cấp phiên chạy chưa qua HTTP** — cần khoá runtime ký thật; đã chứng minh ở tầng
+   service (18 phép kiểm trên PostgreSQL thật).
+3. **Thư "đóng gói hỏng"** không nằm trong lượt này — nó cần một điều kiện `INVALID` nghiệp vụ
+   dựng riêng; đã chạy riêng 10/10, ba lượt.
+
+
+---
+
+## Rà soát cuối — những gì còn mở (2026-12-16)
+
+### Một lỗi tìm được khi rà, đã sửa
+
+`GET /products/:productId/private-entitlements` gọi `lockProductById`, tức lấy khoá dòng
+`FOR UPDATE` trên `Product` **chỉ để đọc tên chủ sở hữu**. Một route chỉ đọc giữ khoá ghi sẽ
+chặn một lượt dựng hoặc một lượt phát hành đang chạy, suốt thời gian liệt kê. Đã tách
+`findProductOwner` (không khoá) và dùng nó ở đường đọc; đường thu hồi giữ nguyên
+`lockProductById` vì ở đó khoá là cần thiết.
+
+Không bắt được lúc biên dịch, không bắt được bằng test — chỉ lộ ra khi đọc lại mã.
+
+### Cần chủ repo quyết (chặn deploy)
+
+| # | Vấn đề | Vì sao không tự quyết được |
+|---|---|---|
+| 1 | **Cửa sổ `ON CONFLICT` lúc deploy.** Migration đổi khoá duy nhất `Entitlement` 2→3 cột. Giữa lúc migrate xong và lúc container mới lên, app cũ dùng `ON CONFLICT` 2 cột ⇒ **mọi lượt mua hàng trả lỗi**. | Khử được bằng deploy **hai nhịp** (nhịp 1 giữ cả hai khoá + lên app mới; nhịp 2 bỏ khoá cũ). Đó là quyết định vận hành, và nó đổi cả quy trình deploy. |
+| 2 | **Quyền `OWN` cho PUBLISHER/CUSTOMER chưa có.** Seeder chỉ sinh scope `NULL`. **Thiếu nó thì cả 9 route trả `403` cho người dùng thật** — tính năng không dùng được. | Đi theo quy trình riêng của repo (`feat/seed-permissions`), không phải nhánh này. Mọi lượt e2e đều phải cấp tay rồi xoá. |
+
+### Nên cân nhắc, không chặn
+
+| # | Vấn đề | Ghi chú |
+|---|---|---|
+| 3 | **Không có chỉ mục trên `Product."betaReleaseId"`.** Truy vấn thư viện beta `JOIN ProductRelease ON pr.id = p."betaReleaseId"`, nên nó quét `Product` mỗi lần gọi. Một chỉ mục bộ phận `WHERE "betaReleaseId" IS NOT NULL` sẽ rất nhỏ vì ít sản phẩm có bản beta. | **Chưa đo được**: bảng `Product` local đang có **0 dòng**, nên `EXPLAIN` không nói lên điều gì. Đây là nhận định về cấu trúc, không phải kết quả đo. Thêm chỉ mục cần migration thứ tư, tức đổi quy trình deploy vừa ghi. |
+| 4 | **Phiên bản tối thiểu của launcher/runtime cố định `0.0.0`.** Quyết định ở Phase 3 vì không có khoá `SystemSetting` nào tương ứng. **Rủi ro đã biết**: khai báo tương thích rộng hơn sự thật — người dùng client cũ sẽ hỏng lúc chạy thay vì được báo cập nhật. | Đảo được bất cứ lúc nào: thêm khoá `SystemSetting` + đọc thay hằng số. |
+| 5 | **`submission-review` không có một test đơn vị nào** (0/38 file spec nhắc tới nó). Đường admin duyệt — đúng chỗ tôi đã sửa ở Phase 3 — chỉ được e2e che. | Ngoài phạm vi tính năng này; ghi lại thành nợ. |
+
+### Ba thứ chưa chứng minh (không đổi)
+
+1. **Chưa gửi một thư thật nào** — khoá Resend giả, có chủ đích.
+2. **Cửa cấp phiên chạy chưa qua HTTP** — cần khoá runtime ký thật; đã chứng minh ở tầng
+   service, 18 phép kiểm trên PostgreSQL thật.
+3. **Thư "đóng gói hỏng"** chỉ chạm được qua điều kiện `INVALID` nghiệp vụ, không phải bằng
+   cách chặn kho lưu trữ như quickstart mô tả — vì mọi lỗi ném ra đều trả `RETRY`.
+
+### Sai lệch so với spec, đã chốt, ghi để không ai "sửa lại"
+
+| Spec nói | Thực tế | Ai chốt |
+|---|---|---|
+| FR-049b: chủ sở hữu chạy được **"không cần bất kỳ bản ghi quyền nào"** | Có tạo dòng `OWNER_ACCESS` lúc dùng lần đầu — `ExecutionLease.entitlementId` là khoá ngoại NOT NULL | Chủ repo, Phase 5 |
+| FR-006: `reviewContext` **rỗng** | Điền chuỗi giữ chỗ — schema bắt buộc `min(1)` trên hai trường | Phase 3 |
+| T049: mở rộng `POST /submissions` nhận `type` | Route riêng `POST /projects/:id/beta/build` | Phase 3 |
+| T079: thư "sẵn sàng" gửi từ post-scan | Gửi từ chỗ phát hành — lúc hậu-quét gói chưa dựng | Phase 6 |
+| T082: huỷ lời mời đặt ở `private-beta.controller.ts` | Đặt ở `invitation.controller.ts` — controller kia mount ở `projects` | Phase 7 |
+
+### Trạng thái
+
+**91/92 task** (T049 cố tình bỏ). Build 0 lỗi · lint 0 error · `npm test` **524 passed** ·
+`migrate diff` không lệch · DB local sạch. **Toàn bộ còn trong working tree, chưa commit.**
+
+
+---
+
+## Code review toàn nhánh — 15 phát hiện, đã sửa 14 (2026-12-16)
+
+Chạy `/code-review staging high` trên cả nhánh (commit `2b5661a` + working tree). Tôi tự xác
+minh từng phát hiện trước khi sửa; **không cái nào là báo động giả** ngoài hai chỗ nêu ở cuối.
+
+### Vì sao review bắt được thứ 8 lượt e2e không bắt
+
+E2E đi **đường hợp lệ**. Mọi lượt chạy đều gửi thân đúng, chấp nhận lời mời còn hạn, không
+bao giờ mời lại sau khi thu hồi. Review đọc **những gì KHÔNG được kiểm** — đó là một loại câu
+hỏi khác, và nó tìm ra một route không có xác thực đầu vào nào cùng một lỗ hổng tải gói.
+
+### Đã sửa
+
+| # | Lỗi | Bản vá |
+|---|---|---|
+| 🔴 2 | `POST /projects/:id/beta/build` **không có xác thực đầu vào**: `Omit<DTO,'projectId'>` là mapped type, không phải class, nên `emitDecoratorMetadata` ghi `Object` và pipe thôi nhận ra DTO | Khai `CreatePrivateBuildBody` thành schema thật + DTO riêng |
+| 🔴 1 | Mời lại sau khi đã thu hồi → `INSERT` đụng khoá duy nhất → **500, lời mời kẹt PENDING vĩnh viễn** | `revivePrivateGrant`: `UPDATE` trả `ACTIVE` và xoá **cả ba** trường thu hồi cùng lúc (`Entitlement_revoke_fields_check` là biconditional) |
+| 🔴 6 | Thu hồi gói beta cũ: commit `packageStaticId=NULL` **trước**, xoá file sau. Hỏng giữa chừng ⇒ static còn sống mà không bản phát hành nào trỏ tới ⇒ cửa coi là "không phải gói" và **cho qua** | Đảo thứ tự: xoá file trước, gỡ con trỏ sau. Hỏng giữa chừng để lại gói **vẫn được canh**, chỉ 404 |
+| 🔴 7 | Hai đường "bắt P2002 rồi đọc lại" nằm **trong** transaction đã abort ⇒ 25P02 ⇒ 500 | Lời mời: đưa phục hồi ra **ngoài** transaction. Sản phẩm: `upsert` — không ném nên giao dịch sống |
+| 🟠 3 | `findUsage` không so `startsAt` ⇒ lời mời bắt đầu tuần sau **tải gói được hôm nay**, trong khi thư viện vẫn ẩn | Thêm `notStarted` + lý do từ chối `NOT_STARTED` |
+| 🟠 8 | `commitAccept` không kiểm `expiresAt` ⇒ chấp nhận lời mời hết hạn, tạo quyền chết, trả `200`, đốt ô PENDING | `InvitationExpiredException` |
+| 🟠 4 | Bỏ qua `hasActiveCustomer` cho chủ sở hữu chạy **trước khi đọc `release`** ⇒ áp cả kênh PUBLIC, và mất luôn kiểm `User ACTIVE` | Dời xuống sau khi biết kênh; thêm `isActiveUser` cho nhánh chủ sở hữu |
+| 🟠 9 | `isRunning` nhận `(APPROVED, PASSED)` — trạng thái **kết thúc** ⇒ Studio quay vòng vĩnh viễn; hỏng đóng gói không hiện ở đâu | Đọc thêm `ProductRelease.status`; tách trường `buildFailure` riêng (nhồi vào `lastFailure` sẽ vỡ enum Zod) |
+| 🟡 10 | `getState`: không sở hữu → 404, không tồn tại → 200 ⇒ **dò được quyền sở hữu** | Cả hai nhánh trả 404 |
+| 🟡 11 | `approveAndDispatch` bỏ qua kết quả `UPDATE` có điều kiện ⇒ submission bị xoá mềm vẫn được dựng | Đọc lại; chỉ đi tiếp khi thật sự `APPROVED` |
+| 🟡 12 | `GET /projects/:id/beta` khoá `FOR UPDATE` | `findProductByProject` không khoá |
+| 🟡 13 | Join 3 bảng chạy trước đường tắt admin/publisher trên **mọi** lượt tải tệp | Hỏi câu rẻ (một bảng) trước; chỉ gói riêng tư mới join tiếp |
+| 🟡 14 | `isUniqueViolation` chép lại helper dùng chung; `findProductIdByPackageStaticId` chết; `PaginationQuerySchema` thừa; `sendReportNotification` tự viết lại `sendOrThrow` | Gỡ hết |
+| — | `GET /products/:id/private-entitlements` khoá `FOR UPDATE` (tự tìm khi rà, không có trong review) | `findProductOwner` không khoá |
+
+### Hai chỗ reviewer SAI
+
+1. **"Mọi lượt tải ảnh phải trả giá cho join"** — route ảnh là `@IsPublic` và **không gọi**
+   `assertPackageFileAccess`. Chỉ route tải **tệp** đi qua đó. Vẫn sửa, nhưng mức độ nhẹ hơn
+   nhiều so với mô tả.
+2. **"Diff không thêm permission nào"** — sai về cơ chế: seeder tự quét controller và đã sinh
+   đủ **9 dòng scope `NULL`**. Phần `OWN` thì đúng là thiếu, đã ghi là nợ từ trước.
+
+### Một chỗ CỐ TÌNH không sửa
+
+**#5 — cửa tải gói không kiểm `hasActiveCustomer`.** Contract mục 6 đã chốt rõ nhánh riêng tư
+đặt trước nên không bao giờ chạm cổng đó. Reviewer chỉ ra một góc contract **chưa xét**: người
+dùng **bị khoá tài khoản** vẫn tải được. Đây là đảo một quyết định đã chốt, không phải sửa lỗi
+— để chủ repo quyết.
+
+### Một lỗi của chính bản vá, chỉ test chạm DB thật mới bắt
+
+`revivePrivateGrant` thiếu ép kiểu trong `jsonb_build_object` → `42P18 could not determine data
+type of parameter $5`. Build xanh, TypeScript xanh. Lộ ra ở lần chạy đầu của
+`review-fixes.local.spec.ts`.
+
+### Nghiệm thu sau khi sửa
+
+| | |
+|---|---|
+| `review-fixes.local.spec.ts` | **6/6**, một ca cho mỗi lỗi; kiểm đột biến từng bản vá (#1, #3, #7, #8) làm gãy **đúng ca tương ứng** |
+| `revoke-guard.local.spec.ts` | **12/12** |
+| Xác thực đầu vào qua HTTP | khoá lạ `422` (nêu đúng tên khoá) · sai kiểu `422` · `0` không hợp lệ `422` · thiếu `changelog` được điền mặc định |
+| `getState` với project không tồn tại | `404`, giống hệt "không phải của bạn" |
+| **E2E liền mạch** | **47/47 PASS**, chạy 2 lượt — gồm ca mới cho #1, #2, #6, #9 |
+| `npm run build` / `lint` | exit 0, 0 error |
+| `npm test` | **524 passed**, 58 skipped |
+| `migrate diff` | `No difference detected` |
+
+### Một thay đổi hành vi cần biết
+
+Thân `POST /projects/:id/beta/build` nay là `.strict()` thật. Trước đây **mọi** khoá thừa đều
+lọt lặng lẽ; giờ trả `422`. Chính script e2e của tôi gửi `projectId` thừa trong thân và bị
+chặn ngay — đó là bằng chứng bản vá chạy. **Contract mục 2 đã được sửa lại**: nó vẫn đang mô
+tả thiết kế cũ (`POST /submissions` + trường `type`) vốn đã bị thay ở Phase 3.
+
+
+---
+
+## Nghiệm thu lại SAU khi sửa review (2026-12-16)
+
+Lượt đầu tôi chỉ chạy lại e2e liền mạch và 2 spec, rồi báo xong. **Thiếu**: bản vá #3 và #4
+sửa đúng `evaluateUsage`, cửa tải gói và nhánh chủ sở hữu — tức chính thứ
+`channel-isolation.local.spec.ts` kiểm, mà spec đó không nằm trong `npm test` (bị gác sau biến
+môi trường). Đã chạy lại **tất cả**:
+
+| Bộ | Ca |
+|---|---|
+| `channel-isolation.local` | **10** |
+| `revoke-guard.local` | **12** |
+| `post-scan` | **12** |
+| `build-notification` | **10** |
+| `review-fixes.local` | **6** |
+| `build-notification.local` / `beta-library.probe` / `build-outcome-wiring` | 4 + 4 + 4 |
+| **Tổng cần DB thật** | **62 ca** |
+| `npm test` | **526 passed**, 59 skipped |
+| **E2E liền mạch** | **47/47**, chạy 2 lượt |
+
+### Hai nhánh MỚI do bản vá tạo ra, ban đầu không ca nào chạm
+
+- **#11** — `UPDATE` có điều kiện không khớp *và* cũng không phải đã-APPROVED. Thêm 2 ca.
+- **#4** — chủ sở hữu **không** được miễn cổng khách hàng ở kênh công khai. Thêm 1 ca.
+
+### Ca #4 đầu tiên của tôi là ca RỖNG
+
+Kiểm đột biến lộ ra: đảo `ownerPath = isOwner && PRIVATE` thành `ownerPath = isOwner` mà ca
+vẫn PASS. Lý do: publisherA không có quyền `PUBLIC` nào, nên bị chặn ở **bước tra quyền** chứ
+không phải ở cổng — ca đúng vì lý do sai.
+
+Sửa bằng cách **cấp cho publisherA một quyền `PUBLIC/ORDER`**. Họ mang vai PUBLISHER, không
+bao giờ là CUSTOMER, nên lúc đó chỉ còn cổng mới chặn được. Đảo lại: ca gãy đúng như phải thế.
+
+Đây là lần thứ hai trong tính năng này một ca "PASS vì lý do sai" chỉ lộ ra nhờ kiểm đột
+biến — lần đầu là chốt chặn kênh ở Phase 7.

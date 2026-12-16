@@ -11,6 +11,7 @@ import {
   QUEUE_PROVIDER,
   type MessageProvider,
 } from '../../shared/infrastructure/queue/queue.interface.ts';
+import { PrivateBetaBuildNotifier } from './build-notification.service.ts';
 import { PrivateBetaRepo } from './private-beta.repo.ts';
 
 // What the handler should do with the message after the private channel had its turn.
@@ -31,6 +32,7 @@ export class PrivateBetaPostScanService {
   constructor(
     @Inject(PrivateBetaRepo) private readonly privateBetaRepo: PrivateBetaRepo,
     @Inject(QUEUE_PROVIDER) private readonly queue: MessageProvider,
+    @Inject(PrivateBetaBuildNotifier) private readonly notifier: PrivateBetaBuildNotifier,
   ) {}
 
   // Reads the persisted scan result rather than trusting what the scan call returned:
@@ -43,6 +45,10 @@ export class PrivateBetaPostScanService {
     }
 
     if (submission.status === SubmissionStatus.REJECTED) {
+      // A redelivery of an already-rejected build still goes through the notifier: the
+      // first delivery may have died between the write and the send. The idempotency key
+      // makes the second attempt a no-op at Resend rather than a second email.
+      await this.notifier.notifyWorkflowInvalid(submission.id);
       return PostScanOutcome.REJECTED;
     }
 
@@ -54,10 +60,15 @@ export class PrivateBetaPostScanService {
       case SubmissionScanStatus.FAILED_COMPILATION:
         // A business result. Retrying would produce the same findings.
         await this.privateBetaRepo.rejectScannedPrivate(submission.id, submission.createdById);
+        await this.notifier.notifyWorkflowInvalid(submission.id);
         return PostScanOutcome.REJECTED;
 
       default:
         // QUEUED, RUNNING or ERROR: no result yet, so nothing to decide.
+        //
+        // ERROR sends no email on purpose (FR-051), not an oversight: a mail here would mean
+        // "the scan gave up", but `ConsumedMessage` carries no attempt number, so nothing can
+        // tell delivery 1 from delivery 5. The state is readable through the progress route.
         return PostScanOutcome.PENDING;
     }
   }
@@ -66,9 +77,24 @@ export class PrivateBetaPostScanService {
     submissionId: string,
     createdById: string,
   ): Promise<PostScanOutcomeType> {
-    // Already APPROVED means a previous delivery got this far but may have died before
-    // publishing. Publishing again is safe: the build is keyed by submission id.
-    await this.privateBetaRepo.approveScannedPrivate(submissionId, createdById);
+    // The update is conditional on `type=PRIVATE AND deletedAt IS NULL AND scanStatus=PASSED
+    // AND status IN (PENDING_SCAN, READY_FOR_REVIEW)`. Zero rows has two very different
+    // meanings, so the row is re-read instead of assuming the harmless one.
+    const applied = await this.privateBetaRepo.approveScannedPrivate(submissionId, createdById);
+    if (!applied) {
+      const current = await this.privateBetaRepo.findForPostScan(submissionId);
+      // Already APPROVED means a previous delivery got this far but may have died before
+      // publishing. Publishing again is safe: the build is keyed by submission id.
+      if (current?.status !== SubmissionStatus.APPROVED) {
+        // Soft-deleted or superseded between the scan committing and this redelivery.
+        // Dispatching anyway would build a release for a submission that no longer exists.
+        this.logger.warn(
+          `Private beta approval no longer applicable submissionId=${submissionId} ` +
+            `status=${current?.status ?? 'missing'}`,
+        );
+        return PostScanOutcome.NOT_PRIVATE;
+      }
+    }
     try {
       await this.queue.publish({
         topic: KAFKA_TOPICS.PRODUCT_RELEASE_BUILD_REQUESTED,

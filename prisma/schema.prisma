@@ -1095,6 +1095,7 @@ enum EntitlementGrantSource {
   ORDER
   ADMIN_GRANT
   PRIVATE_SHARE
+  OWNER_ACCESS
 }
 
 enum ReleaseChannel {

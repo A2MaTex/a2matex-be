@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import type { ReleaseChannelValue } from '../constants/release-channel.constant.ts';
 import { Prisma } from '../../generated/prisma/client.ts';
 import type { StaticEntityType } from '../../entities/static.model.ts';
 import { REPORT_ATTACHMENT_PREFIX } from '../constants/storage.constant.ts';
@@ -221,19 +222,39 @@ export class StaticRepository {
     return records[0] ?? null;
   }
 
-  /**
-   * Returns the productId if the given staticId is used as a `packageStaticId` on any
-   * ProductRelease, otherwise null. Used by the static file endpoints to decide whether
-   * an entitlement check is required before serving the file.
-   */
-  async findProductIdByPackageStaticId(staticId: string): Promise<string | null> {
-    const rows = await this.prisma.$queryRaw<{ productId: string }[]>`
-      SELECT "productId"
+
+  // Release, channel, beta pointer and owner in one read, so the gate decides consistently.
+  async findPackageReleaseContext(staticId: string): Promise<PackageReleaseContext | null> {
+    const rows = await this.prisma.$queryRaw<PackageReleaseContext[]>`
+      SELECT
+        pr.id            AS "releaseId",
+        pr.type          AS "releaseType",
+        pr."productId",
+        p."betaReleaseId",
+        pa."userId"      AS "ownerUserId"
+      FROM "ProductRelease" pr
+      JOIN "Product" p ON p.id = pr."productId"
+      JOIN "PublisherAccount" pa ON pa.id = p."publisherAccountId"
+      WHERE pr."packageStaticId" = ${staticId}::uuid
+      LIMIT 1
+    `;
+    return rows[0] ?? null;
+  }
+
+  // Asked on every file download, so it stays single-table: only a private answer is worth
+  // the three-way join above.
+  async findPackageReleaseChannel(
+    staticId: string,
+  ): Promise<{ productId: string; releaseType: ReleaseChannelValue } | null> {
+    const rows = await this.prisma.$queryRaw<
+      { productId: string; releaseType: ReleaseChannelValue }[]
+    >`
+      SELECT "productId", type AS "releaseType"
       FROM "ProductRelease"
       WHERE "packageStaticId" = ${staticId}::uuid
       LIMIT 1
     `;
-    return rows[0]?.productId ?? null;
+    return rows[0] ?? null;
   }
 
   async hardDelete(id: string): Promise<void> {
@@ -245,3 +266,11 @@ export class StaticRepository {
     });
   }
 }
+
+export type PackageReleaseContext = {
+  releaseId: string;
+  releaseType: ReleaseChannelValue;
+  productId: string;
+  betaReleaseId: string | null;
+  ownerUserId: string;
+};

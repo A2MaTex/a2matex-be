@@ -9,9 +9,10 @@ import { KeyService } from '../../shared/services/key.service.ts';
 import { ProductRepo } from '../product/product.repo.ts';
 import { ProductAccessPolicy } from '../product/product-access.policy.ts';
 import { PublisherModule } from '../publisher/publisher.module.ts';
+import { PrivateBetaPostScanModule } from '../private-beta/private-beta.module.ts';
 
 @Module({
-  imports: [PublisherModule],
+  imports: [PublisherModule, PrivateBetaPostScanModule],
   providers: [
     ProductReleasePackageService,
     ProjectReleaseService,

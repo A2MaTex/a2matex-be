@@ -29,3 +29,16 @@ export const PRIVATE_BETA_REVIEW_CONTEXT: {
 };
 
 export const PRIVATE_BETA_CHANGELOG_MAX_LENGTH = 2_000;
+
+// Bounds how many invitations one Publisher can create in a window. It does not bound
+// failed email lookups — those write nothing to count. What keeps those contained is the
+// ownership check running before the lookup: only the owner of the shared Product reaches it.
+export const INVITATION_RATE_LIMIT = 20;
+export const INVITATION_RATE_WINDOW_MS = 60 * 60 * 1000;
+
+// Findings beyond this are counted, not listed: a scan can return many and an email is not
+// where someone works through them. Studio shows the full list.
+export const PRIVATE_BETA_EMAIL_MAX_FINDINGS = 10;
+
+// Written into the audit trail, so it is bounded like any other stored string.
+export const PRIVATE_BETA_REVOKE_REASON_MAX_LENGTH = 500;

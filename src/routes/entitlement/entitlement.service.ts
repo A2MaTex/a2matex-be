@@ -346,6 +346,10 @@ export class EntitlementService {
   }
 
   // Joins the issuer's Product -> Release -> Entitlement transaction and reuses usage policy.
+  ensureOwnerAccess(input: { ownerId: string; productId: string }): Promise<void> {
+    return this.entitlementRepo.ensureOwnerAccess(input);
+  }
+
   async lockForAuthorization(input: {
     userId: string;
     productId: string;
@@ -364,6 +368,7 @@ export class EntitlementService {
             id: row.id,
             status: row.status,
             expired: row.expiresAt !== null && row.expiresAt <= now,
+            notStarted: row.startsAt > now,
             productDeleted: false,
             productStatus: input.productStatus,
           }
@@ -385,6 +390,12 @@ export class EntitlementService {
     }
     if (row.expired) {
       return { usable: false, reason: EntitlementUsageDenyReason.EXPIRED };
+    }
+    // A grant whose window has not opened yet. `lockForAuthorization` and the beta library
+    // both refuse it already; without this the download gate was the only path that let it
+    // through, so the same person saw an empty library and a working download.
+    if (row.notStarted) {
+      return { usable: false, reason: EntitlementUsageDenyReason.NOT_STARTED };
     }
     if (row.productStatus === ProductStatus.SUSPENDED) {
       return { usable: false, reason: EntitlementUsageDenyReason.PRODUCT_SUSPENDED };

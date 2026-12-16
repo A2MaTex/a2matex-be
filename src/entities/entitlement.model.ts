@@ -15,6 +15,7 @@ export const EntitlementGrantSourceSchema = z.enum([
   EntitlementGrantSource.ORDER,
   EntitlementGrantSource.ADMIN_GRANT,
   EntitlementGrantSource.PRIVATE_SHARE,
+  EntitlementGrantSource.OWNER_ACCESS,
 ]);
 
 export const ReleaseChannelSchema = z.enum([ReleaseChannel.PUBLIC, ReleaseChannel.PRIVATE]);

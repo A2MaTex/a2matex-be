@@ -29,6 +29,17 @@ export class SharedUserRepository {
     });
   }
 
+  // The part of hasActiveCustomer that is about the person rather than the role. The owner
+  // path skips the CUSTOMER requirement but must not skip this: a banned or soft-deleted
+  // user is not allowed to run anything, whatever they own.
+  async isActiveUser(userId: string): Promise<boolean> {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, status: UserStatus.ACTIVE, deletedAt: null },
+      select: { id: true },
+    });
+    return user !== null;
+  }
+
   async hasActiveCustomer(customerId: string): Promise<boolean> {
     const customer = await this.prisma.user.findFirst({
       where: {

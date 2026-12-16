@@ -18,8 +18,19 @@ import { TransactionService } from '../../shared/services/transaction.service.ts
 import { PublisherAccessPolicy } from '../publisher/publisher-access.policy.ts';
 import {
   ProductArchivedException,
+  ProductNotFoundException,
   ProductSuspendedException,
 } from '../product/product.error.ts';
+import {
+  EntitlementAuditAction,
+  EntitlementStatus,
+} from '../../shared/constants/entitlement.constant.ts';
+import { getPagination } from '../../shared/utils/pagination.ts';
+import {
+  PrivateEntitlementAlreadyRevokedException,
+  PrivateEntitlementNotFoundException,
+} from './private-beta.error.ts';
+import type { PrivateEntitlementListOutputType } from './private-beta.model.ts';
 import { ProjectNotFoundException } from '../project/project.error.ts';
 import { WorkflowRevisionService } from '../workflow-revision/workflow-revision.service.ts';
 import { SubmissionRepo } from '../submission/submission.repo.ts';
@@ -81,12 +92,14 @@ export class PrivateBetaService {
     userId: string;
   }): Promise<PrivateBetaStateOutputType> {
     const { publisherAccountId } = await this.publisherAccessPolicy.assertActivePublisher(userId);
-    const product = await this.privateBetaRepo.lockProductByProject(projectId);
+    // Unlocked: a polling GET must not hold FOR UPDATE on a Product that a build or a
+    // publication is trying to write.
+    const product = await this.privateBetaRepo.findProductByProject(projectId);
     if (!product || product.publisherAccountId !== publisherAccountId) {
-      // A project with no Product has simply never been built; an unowned one answers the
-      // same way so an OWN caller cannot probe for ids it may not see.
-      if (product) throw ProjectNotFoundException;
-      return { currentBeta: null, activeBuild: null, lastFailure: null };
+      // Absent and "not yours" answer identically. Returning empty state for one and 404
+      // for the other turns this route into an ownership oracle: walk project ids, and a
+      // 404 means "a Product exists here that is not yours".
+      throw ProjectNotFoundException;
     }
 
     const [state, latest] = await Promise.all([
@@ -104,7 +117,7 @@ export class PrivateBetaService {
               publishedAt: state.betaPublishedAt,
             }
           : null,
-      activeBuild: latest && isRunning(latest.status, latest.scanStatus)
+      activeBuild: latest && isRunning(latest.status, latest.scanStatus, latest.productRelease)
         ? {
             submissionId: latest.id,
             status: latest.status as PrivateBetaStateOutputType['activeBuild'] extends null
@@ -116,6 +129,13 @@ export class PrivateBetaService {
             createdAt: latest.createdAt,
           }
         : null,
+      // Packaging failure is a different kind from a scan failure and never touches
+      // scanStatus, so it gets its own field rather than being squeezed into the scan enum.
+      buildFailure:
+        latest?.productRelease &&
+        (latest.productRelease.status === 'BUILD_FAILED' || latest.productRelease.buildFailureCode)
+          ? { submissionId: latest.id, code: latest.productRelease.buildFailureCode }
+          : null,
       lastFailure:
         latest && isFailure(latest.scanStatus)
           ? {
@@ -127,6 +147,104 @@ export class PrivateBetaService {
             }
           : null,
     };
+  }
+
+  async listPrivateEntitlements({
+    productId,
+    userId,
+    query,
+  }: {
+    productId: string;
+    userId: string;
+    query: { page?: number; limit?: number; pageSize?: number };
+  }): Promise<PrivateEntitlementListOutputType> {
+    const { publisherAccountId } = await this.publisherAccessPolicy.assertActivePublisher(userId);
+    const product = await this.privateBetaRepo.findProductOwner(productId);
+    if (!product || product.publisherAccountId !== publisherAccountId) {
+      throw ProductNotFoundException;
+    }
+
+    const { page, limit, skip } = getPagination(query);
+    const { rows, totalItems } = await this.privateBetaRepo.listPrivateEntitlements(
+      productId,
+      skip,
+      limit,
+    );
+    return {
+      items: rows.map((row) => ({
+        entitlementId: row.entitlementId,
+        customer: { username: row.username },
+        status: row.status as 'ACTIVE' | 'REVOKED',
+        startsAt: row.startsAt,
+        expiresAt: row.expiresAt,
+      })),
+      totalItems,
+      page,
+      limit,
+      totalPages: Math.ceil(totalItems / limit),
+    };
+  }
+
+  revokePrivateEntitlement(input: {
+    productId: string;
+    entitlementId: string;
+    userId: string;
+    reason: string;
+  }): Promise<void> {
+    return this.commitRevoke(input);
+  }
+
+  @Transactional()
+  private async commitRevoke({
+    productId,
+    entitlementId,
+    userId,
+    reason,
+  }: {
+    productId: string;
+    entitlementId: string;
+    userId: string;
+    reason: string;
+  }): Promise<void> {
+    const { publisherAccountId } = await this.publisherAccessPolicy.assertActivePublisher(userId);
+    const product = await this.privateBetaRepo.lockProductById(productId);
+    if (!product || product.publisherAccountId !== publisherAccountId) {
+      throw PrivateEntitlementNotFoundException;
+    }
+
+    // The repo query carries the channel and grant-source conditions. They are not repeated
+    // here on purpose: one place to get right, and it is the place holding the row lock.
+    const grant = await this.privateBetaRepo.lockPrivateEntitlementForRevoke({
+      entitlementId,
+      productId,
+    });
+    if (!grant) {
+      throw PrivateEntitlementNotFoundException;
+    }
+    if (grant.status === EntitlementStatus.REVOKED || grant.revokedAt !== null) {
+      throw PrivateEntitlementAlreadyRevokedException;
+    }
+
+    const revokedAt = new Date();
+    const updated = await this.privateBetaRepo.revokePrivateEntitlement({
+      entitlementId,
+      revokedAt,
+      revokedById: userId,
+      reason,
+      auditEntry: {
+        action: EntitlementAuditAction.REVOKE,
+        reason,
+        actedAt: revokedAt.toISOString(),
+        actedById: userId,
+        before: { status: grant.status, revokedAt: null },
+        after: { status: EntitlementStatus.REVOKED, revokedAt: revokedAt.toISOString() },
+      },
+    });
+    if (updated !== 1) {
+      // The row lock should make this impossible. Failing loudly beats reporting a revoke
+      // that did not happen.
+      throw PrivateEntitlementAlreadyRevokedException;
+    }
   }
 
   @Transactional({
@@ -224,23 +342,14 @@ export class PrivateBetaService {
     if (existing) {
       return existing;
     }
-    try {
-      return await this.privateBetaRepo.createDraftProduct({
-        projectId: project.id,
-        publisherAccountId,
-        name: project.name,
-        createdById: userId,
-      });
-    } catch (error) {
-      if (!this.privateBetaRepo.isUniqueViolation(error)) {
-        throw error;
-      }
-      const winner = await this.privateBetaRepo.lockProductByProject(project.id);
-      if (!winner) {
-        throw error;
-      }
-      return winner;
-    }
+    // No catch-and-reload: that reload would run inside an aborted transaction. The upsert
+    // returns the winner without ever raising.
+    return this.privateBetaRepo.createDraftProduct({
+      projectId: project.id,
+      publisherAccountId,
+      name: project.name,
+      createdById: userId,
+    });
   }
 
   private async publishScanRequest({
@@ -275,11 +384,23 @@ export class PrivateBetaService {
   }
 }
 
-function isRunning(status: string, scanStatus: string): boolean {
-  return (
+// APPROVED and PASSED are both terminal for their own column, so the pair alone cannot say
+// whether packaging is still running — left at that, every product that ever built a beta
+// reports a build in progress forever. The release is what moves afterwards.
+function isRunning(
+  status: string,
+  scanStatus: string,
+  release: { status: string; buildFailureCode: string | null } | null,
+): boolean {
+  const inPipeline =
     (status === 'PENDING_SCAN' || status === 'READY_FOR_REVIEW' || status === 'APPROVED') &&
-    (scanStatus === 'QUEUED' || scanStatus === 'RUNNING' || scanStatus === 'PASSED')
-  );
+    (scanStatus === 'QUEUED' || scanStatus === 'RUNNING' || scanStatus === 'PASSED');
+  if (!inPipeline) {
+    return false;
+  }
+  // No release row yet: the build message is still in flight. BUILDING: packaging. Anything
+  // else — PUBLISHED, BUILD_FAILED, DISABLED — is a result, not a build in progress.
+  return !release || release.status === 'BUILDING';
 }
 
 function isFailure(scanStatus: string): boolean {

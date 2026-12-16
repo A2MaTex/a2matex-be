@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ZodResponse } from 'nestjs-zod';
 import { ActiveUser } from '../../shared/decorators/active-user.decorator.ts';
 import {
-  CreatePrivateBuildInputDTO,
+  CreatePrivateBuildBodyDTO,
   CreatePrivateBuildOutputDTO,
   PrivateBetaStateOutputDTO,
 } from './private-beta.dto.ts';
@@ -21,11 +21,11 @@ export class PrivateBetaController {
   @ZodResponse({ type: CreatePrivateBuildOutputDTO })
   build(
     @Param('projectId') projectId: string,
-    @Body() body: Omit<CreatePrivateBuildInputDTO, 'projectId'>,
+    @Body() body: CreatePrivateBuildBodyDTO,
     @ActiveUser('userId') userId: string,
   ) {
     return this.privateBetaService.createBuild({
-      data: { ...body, projectId } as CreatePrivateBuildInputDTO,
+      data: { ...body, projectId },
       userId,
     });
   }

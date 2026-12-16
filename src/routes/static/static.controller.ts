@@ -18,6 +18,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ReleaseChannel } from '../../shared/constants/release-channel.constant.ts';
+import type { PackageReleaseContext } from '../../shared/repositories/static.repo.ts';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -352,12 +353,28 @@ export class StaticController {
     userId: string,
     scopes: ActivePermissionScope[],
   ): Promise<void> {
+    // One single-table question first: is this a package, and on which channel. Only a
+    // private answer earns the three-way join, and only a package answer earns anything
+    // further at all.
+    const channel = await this.staticRepository.findPackageReleaseChannel(staticId);
+
+    // Private packages are decided here and nowhere else. The public branch below lets
+    // through any caller holding a non-null scope — every Publisher — so falling into it
+    // would hand one Publisher another Publisher's beta (R11).
+    if (channel?.releaseType === ReleaseChannel.PRIVATE) {
+      const release = await this.staticRepository.findPackageReleaseContext(staticId);
+      if (release) {
+        await this.assertPrivatePackageAccess(release, userId, scopes);
+        return;
+      }
+    }
+
     // Admin (unrestricted, null scope) and Publisher callers are permitted unconditionally.
     if (scopes.includes(null) || scopes.some((s) => s !== null)) {
       return;
     }
 
-    const productId = await this.staticRepository.findProductIdByPackageStaticId(staticId);
+    const productId = channel?.productId ?? null;
     if (!productId) {
       // Not a package static — no extra check needed.
       return;
@@ -373,6 +390,42 @@ export class StaticController {
       customerId: userId,
       productId,
       channel: ReleaseChannel.PUBLIC,
+    });
+    if (!usage.usable) {
+      throw new ForbiddenException('Error.PackageAccessDenied');
+    }
+  }
+
+  // Admin, the Product's owner, or a holder of a live PRIVATE entitlement — and only for
+  // the release the beta pointer currently names, so a retired build stays unreachable.
+  private async assertPrivatePackageAccess(
+    release: PackageReleaseContext,
+    userId: string,
+    scopes: ActivePermissionScope[],
+  ): Promise<void> {
+    if (scopes.includes(null)) {
+      return;
+    }
+
+    // `isActiveUser`, not `hasActiveCustomer`: contracts section 6 keeps the Customer
+    // requirement out of this branch. `evaluateUsage` never reads the User, so without this
+    // a banned account keeps downloading. Applies to the owner too.
+    if (!(await this.sharedUserRepo.isActiveUser(userId))) {
+      throw new ForbiddenException('Error.PackageAccessDenied');
+    }
+
+    if (release.ownerUserId === userId) {
+      return;
+    }
+
+    if (release.releaseId !== release.betaReleaseId) {
+      throw new ForbiddenException('Error.PackageAccessDenied');
+    }
+
+    const usage = await this.entitlementService.checkUsage({
+      customerId: userId,
+      productId: release.productId,
+      channel: ReleaseChannel.PRIVATE,
     });
     if (!usage.usable) {
       throw new ForbiddenException('Error.PackageAccessDenied');

@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { PrivateBetaBuildNotifier } from '../../private-beta/build-notification.service.ts';
 import { ReleaseChannel } from '../../../shared/constants/release-channel.constant.ts';
 import type { ReleaseChannelValue } from '../../../shared/constants/release-channel.constant.ts';
 import { ProductReleasePackageService } from './product-release-package.service.ts';
@@ -39,8 +40,24 @@ export class ProjectReleaseService {
     @Inject(ProductReleaseRepository) private readonly productReleaseRepo: ProductReleaseRepository,
     @Inject(StaticService) private readonly staticService: StaticService,
     @Inject(TransactionService) private readonly transactionService: TransactionService,
+    @Inject(PrivateBetaBuildNotifier) private readonly privateBetaNotifier: PrivateBetaBuildNotifier,
   ) {}
+  // Outside `runBuild` so the many INVALID exits inside stay untouched, and a mail failure
+  // cannot reach the build's own error handling.
   async build(body: ProductReleaseBuildRequestedPayloadType) {
+    const outcome = await this.runBuild(body);
+    // The notifier swallows its own failures; catching again keeps that true if it stops.
+    if (outcome === BuildOutcome.COMPLETED) {
+      await this.privateBetaNotifier.notifyReady(body.submissionId).catch(() => {});
+    } else if (outcome === BuildOutcome.INVALID) {
+      await this.privateBetaNotifier.notifyBuildFailed(body.submissionId).catch(() => {});
+    }
+    // RETRY says nothing yet. Infrastructure broken until the attempts run out produces no
+    // email, same reason as FR-051: no handler knows which delivery is the last.
+    return outcome;
+  }
+
+  private async runBuild(body: ProductReleaseBuildRequestedPayloadType) {
     let productReleaseId: string | undefined;
     let operation = 'load_submission';
     let buildFailureCode: string | undefined;
@@ -423,28 +440,26 @@ export class ProjectReleaseService {
   // pointing at an object that is already gone.
   private async retirePreviousBeta(releaseId: string): Promise<void> {
     try {
-      const retired = await this.transactionService.runInTransaction(async () => {
-        const release = await this.productReleaseRepo.lockForReservation(releaseId);
-        if (!release?.packageStaticId) {
-          return null;
-        }
-        const staticId = release.packageStaticId;
-        const reserved = await this.staticService.getReservedFile(staticId);
-        const detached = await this.productReleaseRepo.retireBetaPackage({ releaseId, staticId });
-        if (detached !== 1) {
-          // Something else owns this release now: a newer build, or an Admin.
-          return null;
-        }
-        return { staticId, objectKey: reserved?.objectKey ?? null };
-      });
-
-      if (!retired) {
+      const release = await this.productReleaseRepo.lockForReservation(releaseId);
+      if (!release?.packageStaticId) {
         return;
       }
-      if (retired.objectKey) {
-        await this.staticService.deleteReservedObject(retired.objectKey);
+      const staticId = release.packageStaticId;
+      const reserved = await this.staticService.getReservedFile(staticId);
+
+      // Destroy the package BEFORE dropping the pointer. The gate recognises a private
+      // package only through `packageStaticId`; null it first and a failed delete leaves an
+      // unguarded encrypted beta. This order leaves a guarded release whose bytes are gone.
+      if (reserved?.objectKey) {
+        await this.staticService.deleteReservedObject(reserved.objectKey);
       }
-      await this.staticService.deleteStatic(retired.staticId);
+      await this.staticService.deleteStatic(staticId);
+
+      const detached = await this.productReleaseRepo.retireBetaPackage({ releaseId, staticId });
+      if (detached !== 1) {
+        // Something else owns this release now: a newer build, or an Admin.
+        return;
+      }
       this.logger.log(`Retired superseded private beta package releaseId=${releaseId}`);
     } catch (error) {
       // The Static row still names the object, so a later pass can finish this.

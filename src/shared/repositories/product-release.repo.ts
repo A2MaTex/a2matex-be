@@ -121,6 +121,7 @@ export class ProductReleaseRepository {
       select: {
         id: true,
         productId: true,
+        type: true,
         status: true,
         disabledAt: true,
         publishedAt: true,
