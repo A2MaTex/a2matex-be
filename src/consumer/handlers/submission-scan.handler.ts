@@ -1,8 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import {
-  PostScanOutcome,
-  PrivateBetaPostScanService,
-} from '../../routes/private-beta/post-scan.service.ts';
+import { PostScanOutcome } from '../../routes/private-beta/private-beta.constant.ts';
+import { PrivateBetaPostScanService } from '../../routes/private-beta/post-scan.service.ts';
 import { KAFKA_TOPICS } from '../../shared/constants/kafka.constant.ts';
 import {
   SUBMISSION_SCAN_CONSUMER_GROUP_ID,

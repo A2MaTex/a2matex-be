@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { PostScanOutcome, type PostScanOutcomeType } from './private-beta.constant.ts';
 import { KAFKA_TOPICS } from '../../shared/constants/kafka.constant.ts';
 import { ReleaseChannel } from '../../shared/constants/release-channel.constant.ts';
 import {
@@ -15,15 +16,7 @@ import { PrivateBetaBuildNotifier } from './build-notification.service.ts';
 import { PrivateBetaRepo } from './private-beta.repo.ts';
 
 // What the handler should do with the message after the private channel had its turn.
-export const PostScanOutcome = {
-  NOT_PRIVATE: 'NOT_PRIVATE',
-  APPROVED: 'APPROVED',
-  REJECTED: 'REJECTED',
-  PENDING: 'PENDING',
-  RETRY: 'RETRY',
-} as const;
-
-export type PostScanOutcomeType = (typeof PostScanOutcome)[keyof typeof PostScanOutcome];
+export { PostScanOutcome, type PostScanOutcomeType } from './private-beta.constant.ts';
 
 @Injectable()
 export class PrivateBetaPostScanService {

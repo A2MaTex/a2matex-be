@@ -5,11 +5,15 @@ import {
   ScanOutcome,
   type SubmissionScanService,
 } from '../../../routes/submission/scan/submission-scan.service.ts';
-import {
-  PostScanOutcome,
-  PrivateBetaPostScanService,
-} from '../../../routes/private-beta/post-scan.service.ts';
+import { PostScanOutcome } from '../../../routes/private-beta/private-beta.constant.ts';
+import type { PrivateBetaPostScanService } from '../../../routes/private-beta/post-scan.service.ts';
 import { SubmissionScanHandler } from '../submission-scan.handler.ts';
+
+// Same reason as the scan service: the real post-scan service reaches the email service and,
+// through it, config.ts — which calls process.exit(1) when the environment is not set.
+vi.mock('../../../routes/private-beta/post-scan.service.ts', () => ({
+  PrivateBetaPostScanService: class PrivateBetaPostScanService {},
+}));
 
 // Importing the real service here would load Prisma and require runtime configuration.
 vi.mock('../../../routes/submission/scan/submission-scan.service.ts', () => ({

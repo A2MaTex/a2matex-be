@@ -42,3 +42,15 @@ export const PRIVATE_BETA_EMAIL_MAX_FINDINGS = 10;
 
 // Written into the audit trail, so it is bounded like any other stored string.
 export const PRIVATE_BETA_REVOKE_REASON_MAX_LENGTH = 500;
+
+// Lives here, not in post-scan.service.ts, so a test can read the real values without
+// loading the service — which pulls in the email service and, through it, config.ts.
+export const PostScanOutcome = {
+  NOT_PRIVATE: 'NOT_PRIVATE',
+  APPROVED: 'APPROVED',
+  REJECTED: 'REJECTED',
+  PENDING: 'PENDING',
+  RETRY: 'RETRY',
+} as const;
+
+export type PostScanOutcomeType = (typeof PostScanOutcome)[keyof typeof PostScanOutcome];
