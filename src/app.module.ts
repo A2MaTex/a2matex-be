@@ -17,6 +17,7 @@ import { PublisherEarningModule } from './routes/publisher-earning/publisher-ear
 import { NodeCatalogModule } from './routes/node-catalog/node-catalog.module.ts';
 import { ProjectModule } from './routes/project/project.module.ts';
 import { ProjectDraftModule } from './routes/project-draft/project-draft.module.ts';
+import { PrivateBetaModule } from './routes/private-beta/private-beta.module.ts';
 import { SubmissionModule } from './routes/submission/submission.module.ts';
 import { SubmissionReviewModule } from './routes/submission-review/submission-review.module.ts';
 import { ProductModule } from './routes/product/product.module.ts';
@@ -69,6 +70,7 @@ import { AdminAnalyticsModule } from './routes/admin-analytics/admin-analytics.m
     WalletModule,
     WithdrawalModule,
     SubmissionModule,
+    PrivateBetaModule,
     SubmissionReviewModule,
     WorkflowValidationModule,
     WorkflowCompilerModule,

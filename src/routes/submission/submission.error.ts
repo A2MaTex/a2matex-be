@@ -16,6 +16,12 @@ export const SubmissionAccessDeniedException = new ForbiddenException(
 
 export const SubmissionAlreadyOpenException = new ConflictException('Error.SubmissionAlreadyOpen');
 
+// Its own code: a Publisher blocked by a private build would otherwise go looking for a
+// pending submission in the review screens and find nothing there.
+export const PrivateBuildAlreadyRunningException = new ConflictException(
+  'Error.PrivateBuildAlreadyRunning',
+);
+
 // Per-Product numbering is serialised by the Product lock, so a collision means that
 // invariant broke rather than the caller doing anything wrong.
 export const SubmissionNumberConflictException = new ConflictException(

@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import type { ReleaseChannelValue } from '../constants/release-channel.constant.ts';
 import { Prisma } from '../../generated/prisma/client.ts';
 import {
   ProductReleaseStatus,
@@ -14,6 +15,7 @@ export type CreateProductReleaseInput = {
   submissionId: string;
   version: string;
   createdById: string;
+  type: ReleaseChannelValue;
 };
 export type CreateProductReleaseOutput = {
   id: string;
@@ -48,6 +50,7 @@ export type PublicationProductRow = {
   currentReleaseId: string | null;
   publisherStatus: PublisherAccountStatusType;
   publisherDeletedAt: Date | null;
+  betaReleaseId: string | null;
 };
 
 // The release being published, read under its row lock together with its Submission
@@ -139,6 +142,7 @@ export class ProductReleaseRepository {
       SELECT
         p.status AS "productStatus",
         p."currentReleaseId",
+        p."betaReleaseId",
         pa.status AS "publisherStatus",
         pa."deletedAt" AS "publisherDeletedAt"
       FROM "Product" p
@@ -171,6 +175,56 @@ export class ProductReleaseRepository {
       FOR UPDATE OF pr
     `;
     return rows[0] ?? null;
+  }
+
+  // Only moves the pointer forward. Two private builds can be alive at once — APPROVED is
+  // not an "open" submission — so the slower, older one must not replace the newer result.
+  async setBetaReleaseIfNewer(input: {
+    productId: string;
+    releaseId: string;
+    submissionNumber: number;
+  }): Promise<boolean> {
+    const affected = await this.prisma.$executeRaw`
+      UPDATE "Product" p
+      SET "betaReleaseId" = ${input.releaseId}::uuid,
+          "updatedAt" = now()
+      WHERE p.id = ${input.productId}::uuid
+        AND (
+          p."betaReleaseId" IS NULL
+          OR ${input.submissionNumber} > (
+            SELECT s.number
+            FROM "ProductRelease" pr
+            JOIN "Submission" s ON s.id = pr."submissionId"
+            WHERE pr.id = p."betaReleaseId"
+          )
+        )
+    `;
+    // False means a newer build already owns the pointer. The release stays PUBLISHED:
+    // it is a valid build, just no longer the current one.
+    return affected > 0;
+  }
+
+  // Detaches a retired private package from its release. Conditional on the release being
+  // the private, published one that still owns this Static and is pointed at by nothing:
+  // between the pointer moving and this running, an Admin or a newer build may have acted.
+  async retireBetaPackage(input: { releaseId: string; staticId: string }): Promise<number> {
+    return this.prisma.$executeRaw`
+      UPDATE "ProductRelease" pr
+      SET "packageStaticId" = NULL,
+          "disabledAt" = now(),
+          "disabledReason" = 'Superseded by a newer private beta',
+          "updatedAt" = now()
+      WHERE pr.id = ${input.releaseId}::uuid
+        AND pr."packageStaticId" = ${input.staticId}::uuid
+        AND pr.type = 'PRIVATE'::"ReleaseChannel"
+        AND pr.status = 'PUBLISHED'::"ProductReleaseStatus"
+        AND pr."disabledAt" IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM "Product" p
+          WHERE p.id = pr."productId"
+            AND (p."betaReleaseId" = pr.id OR p."currentReleaseId" = pr.id)
+        )
+    `;
   }
 
   // Step 9.7: read the current release's Submission number while the Product lock keeps

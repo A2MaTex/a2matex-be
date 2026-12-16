@@ -41,6 +41,7 @@ export class WorkflowRevisionService {
     sourceDraftVersion,
     createdById,
     access,
+    channel,
   }: CreateWorkflowRevisionInput): Promise<CreateWorkflowRevisionOutput> {
     if (access.unrestricted) {
       throw ProjectAccessDeniedException;
@@ -97,6 +98,7 @@ export class WorkflowRevisionService {
         sourceDraftContentHash: draft.contentHash,
         snapshot,
         createdById,
+        channel,
       });
     } catch (error) {
       if (isUniqueConstraintPrismaError(error)) {

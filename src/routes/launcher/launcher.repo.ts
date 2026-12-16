@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { EntitlementGrantSource, EntitlementStatus } from '../../shared/constants/entitlement.constant.ts';
+import { ReleaseChannel } from '../../shared/constants/release-channel.constant.ts';
 import { ProductReleaseStatus } from '../../shared/constants/product-release.constant.ts';
 import { ProductStatus } from '../../shared/constants/product.constant.ts';
 import { PrismaService } from '../../shared/services/prisma.service.ts';
@@ -80,6 +81,7 @@ export class LauncherRepo {
       WHERE
         -- Entitlement eligibility
         e."customerId"   = ${customerId}::uuid
+        AND e.channel       = ${ReleaseChannel.PUBLIC}::"ReleaseChannel"
         AND e."grantSource" = ${EntitlementGrantSource.ORDER}
         AND e.status        = ${EntitlementStatus.ACTIVE}::"EntitlementStatus"
         AND e."startsAt"   <= now()

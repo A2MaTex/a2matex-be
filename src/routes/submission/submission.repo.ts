@@ -10,6 +10,8 @@ import {
   SubmissionStatus,
 } from '../../shared/constants/submission.constant.ts';
 import type { ProductStatusType } from '../../shared/constants/product.constant.ts';
+import { ReleaseChannel } from '../../shared/constants/release-channel.constant.ts';
+import type { ReleaseChannelValue } from '../../shared/constants/release-channel.constant.ts';
 import { PrismaService } from '../../shared/services/prisma.service.ts';
 import { getPagination } from '../../shared/utils/pagination.ts';
 import type { SubmissionAccess, SubmissionScopeFilter } from './submission-access.model.ts';
@@ -69,6 +71,7 @@ export type CreateSubmissionRecord = {
   productId: string;
   workflowRevisionId: string;
   number: number;
+  type: ReleaseChannelValue;
   productSnapshot: Prisma.InputJsonValue;
   releaseRequest: Prisma.InputJsonValue;
   reviewContext: Prisma.InputJsonValue;
@@ -81,6 +84,13 @@ export type CreateSubmissionRecord = {
 const OPEN_SUBMISSION_STATUSES: SubmissionStatusType[] = [
   SubmissionStatus.PENDING_SCAN,
   SubmissionStatus.READY_FOR_REVIEW,
+];
+
+// A scan still capable of producing a result. ERROR is absent on purpose: it is terminal
+// without an Admin, and the private channel has none.
+const LIVE_SCAN_STATUSES: SubmissionScanStatusType[] = [
+  SubmissionScanStatus.QUEUED,
+  SubmissionScanStatus.RUNNING,
 ];
 
 type ListRow = {
@@ -184,6 +194,7 @@ const SCAN_TARGET_SELECT = {
   id: true,
   productId: true,
   number: true,
+  type: true,
   status: true,
   scanAttempt: true,
   scanStatus: true,
@@ -351,12 +362,25 @@ export class SubmissionRepo {
   // Asked over every live row rather than only the newest one. Reading just the
   // highest number would miss an older open Submission once anything soft-deletes a
   // newer row, and no database constraint backs this rule.
-  findOpenSubmission(productId: string): Promise<{ id: string } | null> {
+  // "Open" differs by channel. Public keeps its existing rule. Private is narrower: a scan
+  // that ended in a technical error leaves the row in PENDING_SCAN forever, because only
+  // the Admin retry route can move it — and nobody watches the private channel. Counting
+  // that row as open would lock the Publisher out of building after one transient outage.
+  findOpenSubmission(
+    productId: string,
+    channel: ReleaseChannelValue,
+  ): Promise<{ id: string } | null> {
     return this.prisma.submission.findFirst({
       where: {
         productId,
+        type: channel,
         deletedAt: null,
-        status: { in: OPEN_SUBMISSION_STATUSES },
+        ...(channel === ReleaseChannel.PRIVATE
+          ? {
+              status: SubmissionStatus.PENDING_SCAN,
+              scanStatus: { in: LIVE_SCAN_STATUSES },
+            }
+          : { status: { in: OPEN_SUBMISSION_STATUSES } }),
       },
       select: { id: true },
     });
@@ -599,10 +623,13 @@ export class SubmissionRepo {
 
 // The single ownership predicate. List narrows it with filters, detail narrows it to
 // one id, and nothing else is allowed to express this rule.
+// Both listings are the marketplace review surface, so both stay public-only. A private
+// row has no reviewer and carries no slug or descriptions for the Admin columns to read.
 function buildScopeWhere(access: SubmissionAccess, filter: SubmissionScopeFilter): Prisma.Sql {
   const conditions: Prisma.Sql[] = [
     Prisma.sql`s."deletedAt" IS NULL`,
     Prisma.sql`p."deletedAt" IS NULL`,
+    Prisma.sql`s.type = ${ReleaseChannel.PUBLIC}::"ReleaseChannel"`,
   ];
   if (!access.unrestricted) {
     conditions.push(Prisma.sql`p."publisherAccountId" = ${access.publisherAccountId}::uuid`);
@@ -626,6 +653,7 @@ function buildScopeWhereInput(
   return {
     id: submissionId,
     deletedAt: null,
+    type: ReleaseChannel.PUBLIC,
     Product: {
       deletedAt: null,
       ...(access.unrestricted ? {} : { publisherAccountId: access.publisherAccountId }),

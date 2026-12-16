@@ -5,6 +5,10 @@ import {
   ScanOutcome,
   type SubmissionScanService,
 } from '../../../routes/submission/scan/submission-scan.service.ts';
+import {
+  PostScanOutcome,
+  PrivateBetaPostScanService,
+} from '../../../routes/private-beta/post-scan.service.ts';
 import { SubmissionScanHandler } from '../submission-scan.handler.ts';
 
 // Importing the real service here would load Prisma and require runtime configuration.
@@ -42,14 +46,16 @@ function consumed(overrides: Record<string, unknown> = {}): ConsumedMessage<unkn
 describe('SubmissionScanHandler', () => {
   const run = vi.fn();
   const markTechnicalFailure = vi.fn();
+  const postScan = vi.fn();
   let handler: SubmissionScanHandler;
 
   beforeEach(() => {
     vi.clearAllMocks();
-    handler = new SubmissionScanHandler({
-      run,
-      markTechnicalFailure,
-    } as unknown as SubmissionScanService);
+    postScan.mockResolvedValue(PostScanOutcome.NOT_PRIVATE);
+    handler = new SubmissionScanHandler(
+      { run, markTechnicalFailure } as unknown as SubmissionScanService,
+      { handle: postScan } as unknown as PrivateBetaPostScanService,
+    );
   });
 
   // Only a message that can never succeed is dead-lettered.

@@ -27,6 +27,8 @@ model User {
   ExecutionLease                                      ExecutionLease[]
   orders                                              Order[]                         @relation("OrderCustomer")
   publisherOrders                                     Order[]                         @relation("OrderPublisher")
+  sentInvitations                                     Invitation[]                    @relation("InvitationSender")
+  receivedInvitations                                 Invitation[]                    @relation("InvitationReceiver")
   sentReports                                         Report[]                        @relation("ReportReporter")
   receivedReports                                     Report[]                        @relation("ReportReceiver")
   answeredReports                                     Report[]                        @relation("ReportResponder")
@@ -447,9 +449,10 @@ model ProjectDraft {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model WorkflowRevision {
-  id                                      String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  projectId                               String      @db.Uuid
+  id                                      String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  projectId                               String         @db.Uuid
   sourceDraftVersion                      Int
+  type                                    ReleaseChannel @default(PUBLIC)
   sourceDraftContentHash                  String      @db.VarChar(64)
   editorGraph                             Json
   runtimeIr                               Json?
@@ -470,7 +473,9 @@ model WorkflowRevision {
   Project                                 Project     @relation(fields: [projectId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   User_WorkflowRevision_updatedByIdToUser User?       @relation("WorkflowRevision_updatedByIdToUser", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@unique([projectId, sourceDraftVersion], map: "WorkflowRevision_project_draftVersion_key")
+  // Scoped to PUBLIC so a private build can freeze the same draft version the public
+  // channel later submits. The public rule itself is unchanged: one revision per draft.
+  @@unique([projectId, sourceDraftVersion], map: "WorkflowRevision_public_draft_key", where: raw("(type = 'PUBLIC'::\"ReleaseChannel\")"))
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -503,6 +508,7 @@ model Product {
   projectId                          String           @unique @db.Uuid
   status                             ProductStatus    @default(DRAFT)
   currentReleaseId                   String?          @db.Uuid
+  betaReleaseId                      String?          @db.Uuid
   name                               String?          @db.VarChar(255)
   slug                               String?          @db.VarChar(255)
   shortDescription                   String?          @db.VarChar(500)
@@ -523,12 +529,14 @@ model Product {
   Order                              Order[]
   User_Product_createdByIdToUser     User             @relation("Product_createdByIdToUser", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction)
   currentRelease                     ProductRelease?  @relation("CurrentProductRelease", fields: [currentReleaseId], references: [id])
+  betaRelease                        ProductRelease?  @relation("BetaProductRelease", fields: [betaReleaseId], references: [id])
   User_Product_deletedByIdToUser     User?            @relation("Product_deletedByIdToUser", fields: [deletedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Project_Product_projectIdToProject Project          @relation("Product_projectIdToProject", fields: [projectId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   Project                            Project          @relation(fields: [projectId, publisherAccountId], references: [id, publisherAccountId], onDelete: NoAction, onUpdate: NoAction)
   PublisherAccount                   PublisherAccount @relation(fields: [publisherAccountId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   User_Product_suspendedByIdToUser   User?            @relation("Product_suspendedByIdToUser", fields: [suspendedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
   User_Product_updatedByIdToUser     User?            @relation("Product_updatedByIdToUser", fields: [updatedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Invitation                         Invitation[]
   ProductMedia                       ProductMedia[]
   ProductOffer                       ProductOffer[]
   releases                           ProductRelease[] @relation("ProductReleases")
@@ -614,6 +622,7 @@ model Submission {
   productId                         String               @db.Uuid
   workflowRevisionId                String               @unique @db.Uuid
   number                            Int
+  type                              ReleaseChannel       @default(PUBLIC)
   status                            SubmissionStatus     @default(PENDING_SCAN)
   productSnapshot                   Json
   releaseRequest                    Json
@@ -671,6 +680,7 @@ model ProductRelease {
   id                 String               @id @default(uuid()) @db.Uuid
   productId          String               @db.Uuid
   submissionId       String               @unique @db.Uuid
+  type               ReleaseChannel       @default(PUBLIC)
   version            String               @db.VarChar(100)
   status             ProductReleaseStatus @default(BUILDING)
   packageStaticId    String?              @db.Uuid
@@ -689,6 +699,7 @@ model ProductRelease {
   updatedById        String?              @db.Uuid
   ExecutionLease     ExecutionLease[]
   currentForProducts Product[]            @relation("CurrentProductRelease")
+  betaForProducts    Product[]            @relation("BetaProductRelease")
   product            Product              @relation("ProductReleases", fields: [productId], references: [id])
   submission         Submission           @relation(fields: [submissionId], references: [id])
 
@@ -728,6 +739,7 @@ model Entitlement {
   id                   String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   customerId           String                 @db.Uuid
   productId            String                 @db.Uuid
+  channel              ReleaseChannel         @default(PUBLIC)
   status               EntitlementStatus      @default(ACTIVE)
   grantSource          EntitlementGrantSource
   grantedById          String?                @db.Uuid
@@ -751,8 +763,35 @@ model Entitlement {
   revokedBy            User?                  @relation("EntitlementRevokedBy", fields: [revokedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
   ExecutionLease       ExecutionLease[]
 
-  @@unique([customerId, productId])
+  // `channel` is NOT NULL on purpose: a null in a unique key is distinct from every
+  // other null, which would silently let two rows of the same channel coexist.
+  @@unique([customerId, productId, channel])
   @@index([productId])
+}
+
+/// One pending invitation per receiver and Product, enforced by a partial unique index.
+/// Acceptance is recorded here and the grant lives in Entitlement; the two are written in
+/// one transaction but deliberately not linked by a foreign key.
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model Invitation {
+  id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  senderId    String           @db.Uuid
+  receiverId  String           @db.Uuid
+  productId   String           @db.Uuid
+  status      InvitationStatus @default(PENDING)
+  startsAt    DateTime         @db.Timestamptz(6)
+  expiresAt   DateTime         @db.Timestamptz(6)
+  acceptedAt  DateTime?        @db.Timestamptz(6)
+  cancelledAt DateTime?        @db.Timestamptz(6)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime?        @db.Timestamptz(6)
+  sender      User             @relation("InvitationSender", fields: [senderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  receiver    User             @relation("InvitationReceiver", fields: [receiverId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Product     Product          @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([receiverId, productId], map: "Invitation_pending_receiver_product_key", where: raw("(status = 'PENDING'::\"InvitationStatus\")"))
+  @@index([receiverId, status])
+  @@index([productId, status])
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -1055,6 +1094,18 @@ enum EntitlementStatus {
 enum EntitlementGrantSource {
   ORDER
   ADMIN_GRANT
+  PRIVATE_SHARE
+}
+
+enum ReleaseChannel {
+  PUBLIC
+  PRIVATE
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  CANCELLED
 }
 
 enum OrderStatus {

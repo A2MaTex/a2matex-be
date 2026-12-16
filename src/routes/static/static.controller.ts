@@ -17,6 +17,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { ReleaseChannel } from '../../shared/constants/release-channel.constant.ts';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -368,7 +369,11 @@ export class StaticController {
       throw new ForbiddenException('Error.PackageAccessDenied');
     }
 
-    const usage = await this.entitlementService.checkUsage({ customerId: userId, productId });
+    const usage = await this.entitlementService.checkUsage({
+      customerId: userId,
+      productId,
+      channel: ReleaseChannel.PUBLIC,
+    });
     if (!usage.usable) {
       throw new ForbiddenException('Error.PackageAccessDenied');
     }

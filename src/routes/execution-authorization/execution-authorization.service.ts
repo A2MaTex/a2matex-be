@@ -6,6 +6,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { createHash, randomUUID, type KeyObject } from 'node:crypto';
+import { ReleaseChannel } from '../../shared/constants/release-channel.constant.ts';
 import canonicalize from 'canonicalize';
 import envConfig from '../../shared/config.ts';
 import {
@@ -790,6 +791,7 @@ export class ExecutionAuthorizationService {
       userId,
       productId: request.productId,
       productStatus: product.status,
+      channel: ReleaseChannel.PUBLIC,
     });
     if (!access) throw ExecutionAuthorizationDeniedException;
     return { ...access, release };

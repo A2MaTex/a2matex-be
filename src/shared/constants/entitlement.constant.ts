@@ -7,9 +7,13 @@ export const EntitlementStatus = {
 
 export type EntitlementStatusValue = (typeof EntitlementStatus)[keyof typeof EntitlementStatus];
 
+// PRIVATE_SHARE always carries a null grantedById: the "Entitlement_granted_by_check"
+// constraint ties a non-null grantedById to ADMIN_GRANT in both directions, and an
+// invitation is claimed by its receiver rather than granted to them.
 export const EntitlementGrantSource = {
   ORDER: 'ORDER',
   ADMIN_GRANT: 'ADMIN_GRANT',
+  PRIVATE_SHARE: 'PRIVATE_SHARE',
 } as const;
 
 export type EntitlementGrantSourceValue =

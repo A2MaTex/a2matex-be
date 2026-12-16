@@ -1,5 +1,6 @@
 import { Module, type Type } from '@nestjs/common';
 import { SubmissionScanModule } from '../routes/submission/scan/submission-scan.module.ts';
+import { PrivateBetaPostScanModule } from '../routes/private-beta/private-beta.module.ts';
 import { SharedModule } from '../shared/shared.module.ts';
 import { SubmissionScanHandler } from './handlers/submission-scan.handler.ts';
 import {
@@ -19,7 +20,7 @@ const handlerTypes: Type<QueueConsumerHandler>[] = [
 ];
 
 @Module({
-  imports: [SharedModule, SubmissionScanModule, ProductReleaseModule],
+  imports: [SharedModule, SubmissionScanModule, PrivateBetaPostScanModule, ProductReleaseModule],
   providers: [
     ...handlerTypes,
     ConsumerService,

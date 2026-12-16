@@ -30,6 +30,7 @@ import {
   SubmissionStatus,
 } from '../shared/constants/submission.constant.ts';
 import { STRICT_SEMANTIC_VERSION_PATTERN } from '../routes/node-catalog/node-catalog.constant.ts';
+import { PRIVATE_BETA_VERSION_PATTERN } from '../routes/private-beta/private-beta.constant.ts';
 import { zDate } from '../shared/utils/zod.ts';
 import { BaseWithUserFields } from './base.model.ts';
 
@@ -114,6 +115,14 @@ export const ProductSubmissionSnapshot = z
   })
   .strict();
 
+// A private-only Product never fills marketplace metadata, so the private snapshot drops
+// what only the storefront needs. The public shape above is untouched.
+export const PrivateProductSubmissionSnapshot = ProductSubmissionSnapshot.extend({
+  slug: z.string().min(1).nullable(),
+  shortDescription: z.string().min(1).nullable(),
+  description: z.string().min(1).nullable(),
+});
+
 export const ReleaseRequestSnapshot = z
   .object({
     schemaVersion: SnapshotSchemaVersion,
@@ -123,6 +132,15 @@ export const ReleaseRequestSnapshot = z
     minimumRuntimeVersion: SemanticVersion,
   })
   .strict();
+
+// The suffix is what keeps private versions out of the public namespace, so the pattern
+// requires it. A plain `1.0.0` is rejected here even though it is a valid semver.
+export const PrivateReleaseRequestSnapshot = ReleaseRequestSnapshot.extend({
+  version: z
+    .string()
+    .max(SUBMISSION_RELEASE_VERSION_MAX_LENGTH)
+    .regex(PRIVATE_BETA_VERSION_PATTERN, { message: 'Error.PrivateBetaVersionInvalid' }),
+});
 
 export const SubmissionReviewContextSnapshot = z
   .object({
@@ -271,7 +289,11 @@ export const Submission = BaseWithUserFields.extend({
 });
 
 export type ProductSubmissionSnapshotType = z.infer<typeof ProductSubmissionSnapshot>;
+export type PrivateProductSubmissionSnapshotType = z.infer<
+  typeof PrivateProductSubmissionSnapshot
+>;
 export type ReleaseRequestSnapshotType = z.infer<typeof ReleaseRequestSnapshot>;
+export type PrivateReleaseRequestSnapshotType = z.infer<typeof PrivateReleaseRequestSnapshot>;
 export type SubmissionReviewContextSnapshotType = z.infer<typeof SubmissionReviewContextSnapshot>;
 export type SubmissionScanFindingType = z.infer<typeof SubmissionScanFinding>;
 export type SubmissionScanResultType = z.infer<typeof SubmissionScanResult>;

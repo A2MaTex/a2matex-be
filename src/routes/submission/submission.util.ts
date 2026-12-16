@@ -1,8 +1,12 @@
 import { sha256Hex } from '../node-catalog/node-catalog.util.ts';
 import {
+  PrivateProductSubmissionSnapshot,
+  PrivateReleaseRequestSnapshot,
   ProductSubmissionSnapshot,
   ReleaseRequestSnapshot,
   SubmissionReviewContextSnapshot,
+  type PrivateProductSubmissionSnapshotType,
+  type PrivateReleaseRequestSnapshotType,
   type ProductSubmissionSnapshotType,
   type ReleaseRequestSnapshotType,
   type SubmissionReviewContextSnapshotType,
@@ -29,6 +33,43 @@ export function calculateSubmissionRequestHash(data: CreateSubmissionInputType):
     sourceDraftVersion: data.sourceDraftVersion,
     releaseRequest: data.releaseRequest,
     reviewContext: data.reviewContext,
+  });
+}
+
+// A private build only needs a name to identify itself in the Launcher. Everything else
+// the marketplace demands — slug, both descriptions, an icon — stays optional, and the
+// project name is the fallback when the Product was created by the build itself.
+export function buildPrivateProductSnapshot({
+  product,
+  media,
+  projectName,
+}: {
+  product: LockedSubmissionProduct;
+  media: SubmissionProductMedia[];
+  projectName: string;
+}): PrivateProductSubmissionSnapshotType {
+  const name = product.name ?? projectName;
+  if (!name) {
+    throw SubmissionProductIncompleteException;
+  }
+  if (countMediaOfType(media, ProductMediaType.ICON) > 1) {
+    throw SubmissionProductIncompleteException;
+  }
+  if (countMediaOfType(media, ProductMediaType.COVER) > 1) {
+    throw SubmissionProductIncompleteException;
+  }
+
+  return PrivateProductSubmissionSnapshot.parse({
+    schemaVersion: SUBMISSION_SNAPSHOT_SCHEMA_VERSION,
+    productId: product.id,
+    publisherAccountId: product.publisherAccountId,
+    projectId: product.projectId,
+    name,
+    slug: product.slug,
+    shortDescription: product.shortDescription,
+    description: product.description,
+    usageInstructions: product.usageInstructions,
+    media,
   });
 }
 
@@ -68,6 +109,15 @@ export function buildReleaseRequestSnapshot(
   data: ReleaseRequestInputType,
 ): ReleaseRequestSnapshotType {
   return ReleaseRequestSnapshot.parse({
+    schemaVersion: SUBMISSION_SNAPSHOT_SCHEMA_VERSION,
+    ...data,
+  });
+}
+
+export function buildPrivateReleaseRequestSnapshot(
+  data: Omit<PrivateReleaseRequestSnapshotType, 'schemaVersion'>,
+): PrivateReleaseRequestSnapshotType {
+  return PrivateReleaseRequestSnapshot.parse({
     schemaVersion: SUBMISSION_SNAPSHOT_SCHEMA_VERSION,
     ...data,
   });

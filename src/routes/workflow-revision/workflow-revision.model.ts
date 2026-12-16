@@ -1,12 +1,16 @@
 import type { Prisma } from '../../generated/prisma/client.ts';
 import type { ProjectStatusType } from '../../shared/constants/project.constant.ts';
 import type { ProjectAccess } from '../../shared/models/project-access.model.ts';
+import type { ReleaseChannelValue } from '../../shared/constants/release-channel.constant.ts';
 
 export type CreateWorkflowRevisionInput = {
   projectId: string;
   sourceDraftVersion: number;
   createdById: string;
   access: ProjectAccess;
+  // Only PUBLIC revisions are unique per draft version, so a private build can freeze a
+  // draft the public channel later submits.
+  channel: ReleaseChannelValue;
 };
 
 // No `contentHash`: a freshly created revision has none until the scan compiles it.

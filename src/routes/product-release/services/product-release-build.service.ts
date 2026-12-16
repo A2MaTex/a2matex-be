@@ -1,4 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ReleaseChannel } from '../../../shared/constants/release-channel.constant.ts';
+import type { ReleaseChannelValue } from '../../../shared/constants/release-channel.constant.ts';
 import { ProductReleasePackageService } from './product-release-package.service.ts';
 import { SubmissionRepository } from '../../../shared/repositories/submission.repo.ts';
 import { ProductReleaseRepository } from '../../../shared/repositories/product-release.repo.ts';
@@ -90,6 +92,9 @@ export class ProjectReleaseService {
           id: randomUUID(),
           productId: submission.productId,
           submissionId: submission.id,
+          // Copied from the Submission, never a parameter: the channel a release belongs
+          // to is a fact about the build that produced it.
+          type: submission.type,
           version: submission.releaseRequest.version,
           createdById: body.createdById,
         }));
@@ -112,7 +117,9 @@ export class ProjectReleaseService {
       const packageStatic = await this.reservePackageStatic({
         productReleaseId: productRelease.id,
         packageSize,
-        originalFileName: `${submission.productSnapshot.slug}-${submission.releaseRequest.version}.a2m`,
+        // A private-only Product has no slug, and `null-0.0.1-beta.1.a2m` is what the
+        // tester would be handed. Its id is the stable thing to name it after.
+        originalFileName: `${submission.productSnapshot.slug ?? submission.productId}-${submission.releaseRequest.version}.a2m`,
       });
       if (packageStatic.outcome === 'alreadyPublished') {
         return BuildOutcome.COMPLETED;
@@ -150,6 +157,7 @@ export class ProjectReleaseService {
       const publication = await this.runPublicationTransaction({
         productId: submission.productId,
         releaseId: productRelease.id,
+        channel: submission.type,
         staticId: packageStatic.staticId,
         objectKey: packageStatic.objectKey,
         packageHash,
@@ -160,6 +168,9 @@ export class ProjectReleaseService {
       });
 
       if (publication.outcome === 'published') {
+        if (publication.retiredBetaReleaseId) {
+          await this.retirePreviousBeta(publication.retiredBetaReleaseId);
+        }
         return BuildOutcome.COMPLETED;
       }
 
@@ -261,6 +272,7 @@ export class ProjectReleaseService {
   private async runPublicationTransaction(args: {
     productId: string;
     releaseId: string;
+    channel: ReleaseChannelValue;
     staticId: string;
     objectKey: string;
     packageHash: string;
@@ -269,7 +281,7 @@ export class ProjectReleaseService {
     contentNonce: Buffer;
     contentKeyNonce: Buffer;
   }): Promise<
-    | { outcome: 'published' }
+    | { outcome: 'published'; retiredBetaReleaseId?: string }
     | { outcome: 'alreadyTerminal' }
     | { outcome: 'ineligible' }
     | { outcome: 'disabled' }
@@ -371,12 +383,78 @@ export class ProjectReleaseService {
       if (published === 0) {
         return { outcome: 'alreadyTerminal' };
       }
+
+      // The private channel moves its own pointer here. The public channel does not: a
+      // human promotes a public release through the management route, and adding that
+      // here would change behaviour the marketplace already depends on.
+      if (args.channel === ReleaseChannel.PRIVATE) {
+        const previousBetaReleaseId = product.betaReleaseId;
+        const moved = await this.productReleaseRepo.setBetaReleaseIfNewer({
+          productId: args.productId,
+          releaseId: args.releaseId,
+          submissionNumber: release.submissionNumber,
+        });
+        if (!moved) {
+          this.logger.log(
+            `Private beta pointer kept: a newer build owns it releaseId=${args.releaseId}`,
+          );
+          return { outcome: 'published' };
+        }
+        // Reported rather than cleaned here: the retired package lives in object storage,
+        // and no network call may run while this transaction holds row locks.
+        return previousBetaReleaseId && previousBetaReleaseId !== args.releaseId
+          ? { outcome: 'published', retiredBetaReleaseId: previousBetaReleaseId }
+          : { outcome: 'published' };
+      }
+
       return { outcome: 'published' };
     });
   }
 
   // Lock before cleanup so an uncertain commit, Admin disable or newer attempt
   // cannot make us delete the published object or clear another attempt's pointer.
+  // Reclaims the storage a superseded private beta still holds. Never fails the build:
+  // the new beta is already published and usable, and a package left behind costs storage,
+  // not correctness (FR-016).
+  //
+  // Order differs from the plan on purpose. The plan deletes the object first, then clears
+  // the reference. Doing it the other way round means a crash in the middle leaves a
+  // disabled release with no package — the intended end state — rather than a live release
+  // pointing at an object that is already gone.
+  private async retirePreviousBeta(releaseId: string): Promise<void> {
+    try {
+      const retired = await this.transactionService.runInTransaction(async () => {
+        const release = await this.productReleaseRepo.lockForReservation(releaseId);
+        if (!release?.packageStaticId) {
+          return null;
+        }
+        const staticId = release.packageStaticId;
+        const reserved = await this.staticService.getReservedFile(staticId);
+        const detached = await this.productReleaseRepo.retireBetaPackage({ releaseId, staticId });
+        if (detached !== 1) {
+          // Something else owns this release now: a newer build, or an Admin.
+          return null;
+        }
+        return { staticId, objectKey: reserved?.objectKey ?? null };
+      });
+
+      if (!retired) {
+        return;
+      }
+      if (retired.objectKey) {
+        await this.staticService.deleteReservedObject(retired.objectKey);
+      }
+      await this.staticService.deleteStatic(retired.staticId);
+      this.logger.log(`Retired superseded private beta package releaseId=${releaseId}`);
+    } catch (error) {
+      // The Static row still names the object, so a later pass can finish this.
+      this.logger.error(
+        `Private beta package retirement deferred releaseId=${releaseId} ` +
+          `reason=${error instanceof Error ? error.name : 'UnknownError'}`,
+      );
+    }
+  }
+
   private async cleanUncommittedPackage({
     releaseId,
     staticId,

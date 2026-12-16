@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { ReleaseChannel } from '../../shared/constants/release-channel.constant.ts';
 import { Prisma } from '../../generated/prisma/client.ts';
 import type { ProductStatusType } from '../../shared/constants/product.constant.ts';
 import type { PublisherAccountStatusType } from '../../shared/constants/publisher.constant.ts';
@@ -51,7 +52,7 @@ export class SubmissionReviewRepo {
 
   getIdentity(submissionId: string): Promise<SubmissionReviewIdentity | null> {
     return this.prisma.submission.findFirst({
-      where: { id: submissionId, deletedAt: null },
+      where: { id: submissionId, deletedAt: null, type: ReleaseChannel.PUBLIC },
       select: { id: true, productId: true, createdById: true, status: true },
     });
   }
@@ -87,6 +88,10 @@ export class SubmissionReviewRepo {
       JOIN "WorkflowRevision" wr ON wr.id = s."workflowRevisionId"
       WHERE s.id = ${submissionId}::uuid
         AND s."deletedAt" IS NULL
+        -- Admin review is the public channel's gate. A private row can rest in
+        -- READY_FOR_REVIEW when its automatic approval failed, and approving it here
+        -- would dispatch a public build for a private submission.
+        AND s.type = 'PUBLIC'::"ReleaseChannel"
       FOR UPDATE OF s
     `;
     return rows[0] ?? null;
@@ -123,7 +128,12 @@ export class SubmissionReviewRepo {
     userId: string;
   }): Promise<number> {
     const { count } = await this.prisma.submission.updateMany({
-      where: { id: submissionId, deletedAt: null, status: SubmissionStatus.READY_FOR_REVIEW },
+      where: {
+        id: submissionId,
+        deletedAt: null,
+        type: ReleaseChannel.PUBLIC,
+        status: SubmissionStatus.READY_FOR_REVIEW,
+      },
       data: {
         status,
         reviewedAt,

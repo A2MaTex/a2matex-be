@@ -1,4 +1,5 @@
 import { SharedUserRepository } from '../../shared/repositories/shared-user.repo.ts';
+import { ReleaseChannel } from '../../shared/constants/release-channel.constant.ts';
 import { ProductPackageHash, ProductPackageFileMetadata } from './product.model.ts';
 import { EntitlementService } from '../entitlement/entitlement.service.ts';
 import { StaticService } from '../../shared/services/static.service.ts';
@@ -542,7 +543,11 @@ export class ProductService {
   private async assertPackageDownloadAccess(customerId: string, productId: string): Promise<void> {
     const active = await this.sharedUserRepository.hasActiveCustomer(customerId);
     const access = active
-      ? await this.entitlementService.checkUsage({ customerId, productId })
+      ? await this.entitlementService.checkUsage({
+          customerId,
+          productId,
+          channel: ReleaseChannel.PUBLIC,
+        })
       : null;
     if (!access?.usable) {
       this.logger.error(

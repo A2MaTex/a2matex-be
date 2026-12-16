@@ -1,4 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ReleaseChannel } from '../../shared/constants/release-channel.constant.ts';
+import type { ReleaseChannelValue } from '../../shared/constants/release-channel.constant.ts';
 import {
   EntitlementAuditAction,
   EntitlementEffectiveStatus,
@@ -141,9 +143,12 @@ export class EntitlementService {
       throw EntitlementInvalidExpiresAtException;
     }
 
+    // Admin grants belong to the public channel. A private share is claimed through an
+    // invitation and writes its own row.
     const current = await this.entitlementRepo.findByCustomerProductForUpdate(
       customerId,
       productId,
+      ReleaseChannel.PUBLIC,
     );
     const auditEntry: EntitlementAuditEntryType = {
       action: EntitlementAuditAction.GRANT,
@@ -326,14 +331,18 @@ export class EntitlementService {
 
   // Download, Launcher and Execution Lease all ask this; each maps a deny reason to its
   // own error. Release eligibility is theirs to check.
+  // `channel` is required rather than defaulted: a caller that forgets which channel it
+  // is authorizing would otherwise silently accept a grant from the other one.
   async checkUsage({
     customerId,
     productId,
+    channel,
   }: {
     customerId: string;
     productId: string;
+    channel: ReleaseChannelValue;
   }): Promise<UsageCheck> {
-    return this.evaluateUsage(await this.entitlementRepo.findUsage(customerId, productId));
+    return this.evaluateUsage(await this.entitlementRepo.findUsage(customerId, productId, channel));
   }
 
   // Joins the issuer's Product -> Release -> Entitlement transaction and reuses usage policy.
@@ -341,10 +350,12 @@ export class EntitlementService {
     userId: string;
     productId: string;
     productStatus: EntitlementUsageRow['productStatus'];
+    channel: ReleaseChannelValue;
   }) {
     const row = await this.entitlementRepo.findByCustomerProductForUpdate(
       input.userId,
       input.productId,
+      input.channel,
     );
     const now = await this.entitlementRepo.getAuthorizationNow();
     const usage = this.evaluateUsage(
@@ -394,7 +405,11 @@ export class EntitlementService {
     customerId: string;
     productId: string;
   }): Promise<EntitlementSummaryForOrderType | null> {
-    const row = await this.entitlementRepo.findForOrderSummary(customerId, productId);
+    const row = await this.entitlementRepo.findForOrderSummary(
+      customerId,
+      productId,
+      ReleaseChannel.PUBLIC,
+    );
     if (!row) {
       return null;
     }
@@ -422,7 +437,11 @@ export class EntitlementService {
     customerId: string;
     productId: string;
   }): Promise<LockedPurchaseEntitlement | null> {
-    const row = await this.entitlementRepo.findByCustomerProductForUpdate(customerId, productId);
+    const row = await this.entitlementRepo.findByCustomerProductForUpdate(
+      customerId,
+      productId,
+      ReleaseChannel.PUBLIC,
+    );
     return row
       ? {
           id: row.id,

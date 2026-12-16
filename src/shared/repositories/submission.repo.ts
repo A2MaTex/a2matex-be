@@ -1,15 +1,20 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PrismaService } from '../services/prisma.service.ts';
+import type { ReleaseChannelValue } from '../constants/release-channel.constant.ts';
 import { JsonValue } from '@prisma/client/runtime/client';
 
 export type FindSubmissionOutput = {
   id: string;
   productId: string;
   status: string;
+  // Which channel the release this build produces belongs to. Copied from the Submission
+  // rather than passed in: a parameter is somewhere the wrong value can be supplied.
+  type: ReleaseChannelValue;
   contentHash: string;
   scanStatus: string;
   productSnapshot: {
-    slug: string;
+    // Null on a private-only Product, which never fills marketplace metadata.
+    slug: string | null;
   };
   releaseRequest: {
     minimumLauncherVersion: string;
@@ -44,8 +49,9 @@ export class SubmissionRepository {
 
     return {
       ...submission,
+      type: submission.type,
       productSnapshot: submission.productSnapshot as {
-        slug: string;
+        slug: string | null;
       },
       contentHash: submission.WorkflowRevision.contentHash as string,
       releaseRequest: submission.releaseRequest as {

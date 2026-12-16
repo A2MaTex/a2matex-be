@@ -3,6 +3,7 @@ import {
   EntitlementGrantSource,
   EntitlementStatus,
 } from '../shared/constants/entitlement.constant.ts';
+import { ReleaseChannel } from '../shared/constants/release-channel.constant.ts';
 import { zDate, zJsonObject } from '../shared/utils/zod.ts';
 
 export const EntitlementStatusSchema = z.enum([
@@ -13,12 +14,16 @@ export const EntitlementStatusSchema = z.enum([
 export const EntitlementGrantSourceSchema = z.enum([
   EntitlementGrantSource.ORDER,
   EntitlementGrantSource.ADMIN_GRANT,
+  EntitlementGrantSource.PRIVATE_SHARE,
 ]);
+
+export const ReleaseChannelSchema = z.enum([ReleaseChannel.PUBLIC, ReleaseChannel.PRIVATE]);
 
 export const Entitlement = z.object({
   id: z.uuid(),
   customerId: z.uuid(),
   productId: z.uuid(),
+  channel: ReleaseChannelSchema,
   status: EntitlementStatusSchema,
   grantSource: EntitlementGrantSourceSchema,
   grantedById: z.uuid().nullable(),

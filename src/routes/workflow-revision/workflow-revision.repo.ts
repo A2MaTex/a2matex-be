@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.ts';
 import { NodeDefinitionStatus } from '../../generated/prisma/enums.ts';
+import type { ReleaseChannelValue } from '../../shared/constants/release-channel.constant.ts';
 import { PrismaService } from '../../shared/services/prisma.service.ts';
 import type {
   CreateWorkflowRevisionOutput,
@@ -105,18 +106,21 @@ export class WorkflowRevisionRepo {
     sourceDraftContentHash,
     snapshot,
     createdById,
+    channel,
   }: {
     projectId: string;
     sourceDraftVersion: number;
     sourceDraftContentHash: string;
     snapshot: WorkflowRevisionSourceSnapshot;
     createdById: string;
+    channel: ReleaseChannelValue;
   }): Promise<CreateWorkflowRevisionOutput> {
     return this.prisma.workflowRevision.create({
       data: {
         projectId,
         sourceDraftVersion,
         sourceDraftContentHash,
+        type: channel,
         editorGraph: snapshot.editorGraph,
         inputSchema: snapshot.inputSchema,
         nodeDefinitionManifest: snapshot.nodeDefinitionManifest,

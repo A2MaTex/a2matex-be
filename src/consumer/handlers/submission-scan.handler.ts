@@ -1,4 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  PostScanOutcome,
+  PrivateBetaPostScanService,
+} from '../../routes/private-beta/post-scan.service.ts';
 import { KAFKA_TOPICS } from '../../shared/constants/kafka.constant.ts';
 import {
   SUBMISSION_SCAN_CONSUMER_GROUP_ID,
@@ -34,6 +38,8 @@ export class SubmissionScanHandler implements QueueConsumerHandler {
 
   constructor(
     @Inject(SubmissionScanService) private readonly submissionScanService: SubmissionScanService,
+    @Inject(PrivateBetaPostScanService)
+    private readonly privateBetaPostScanService: PrivateBetaPostScanService,
   ) {}
 
   async handle(message: ConsumedMessage<unknown>): Promise<MessageHandlerResult> {
@@ -58,11 +64,23 @@ export class SubmissionScanHandler implements QueueConsumerHandler {
 
     try {
       const outcome = await this.submissionScanService.run(payload.data);
-      // Business-invalid content is a successful scan: retrying it would only produce
-      // the same findings, and the Admin decides what they mean.
-      return outcome === ScanOutcome.INVALID
-        ? MessageHandlerResult.FAILED
-        : MessageHandlerResult.SUCCESS;
+      if (outcome === ScanOutcome.INVALID) {
+        // Business-invalid content is a successful scan: retrying it would only produce
+        // the same findings, and the Admin decides what they mean.
+        return MessageHandlerResult.FAILED;
+      }
+
+      // Runs on ALREADY_DONE too, not only on COMPLETED. ALREADY_DONE reads like "nothing
+      // left to do", but it is also what a redelivery returns after the scan committed and
+      // the approval or the build dispatch failed. Skip it there and a private submission
+      // rests in APPROVED forever — silently, because the private channel has no Admin
+      // queue for anyone to notice it in. Covered by post-scan.spec.ts.
+      const postScan = await this.privateBetaPostScanService.handle(payload.data.submissionId);
+      if (postScan === PostScanOutcome.RETRY) {
+        return MessageHandlerResult.RETRY;
+      }
+
+      return MessageHandlerResult.SUCCESS;
     } catch (error) {
       this.logger.error(
         `Submission scan failed submissionId=${payload.data.submissionId} ` +

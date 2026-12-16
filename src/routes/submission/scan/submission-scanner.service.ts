@@ -1,6 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { ReleaseChannel } from '../../../shared/constants/release-channel.constant.ts';
 import type { Prisma } from '../../../generated/prisma/client.ts';
 import {
+  PrivateProductSubmissionSnapshot,
+  PrivateReleaseRequestSnapshot,
   ProductSubmissionSnapshot,
   ReleaseRequestSnapshot,
   SubmissionReviewContextSnapshot,
@@ -380,15 +383,19 @@ export class SubmissionScannerService {
 
   // Rule group 6.
   private checkSnapshotIntegrity(target: ScanTarget): Finding[] {
+    // Each channel is re-checked against the contract it was written with. Using the
+    // public shapes for a private row would reject every private build: its snapshot has
+    // no slug and its version carries a `-beta.N` suffix, both deliberate.
+    const isPrivate = target.type === ReleaseChannel.PRIVATE;
     return [
       checkSnapshot(
-        ProductSubmissionSnapshot,
+        isPrivate ? PrivateProductSubmissionSnapshot : ProductSubmissionSnapshot,
         target.productSnapshot,
         SubmissionFindingCode.PRODUCT_SNAPSHOT_INVALID,
         'Product snapshot',
       ),
       checkSnapshot(
-        ReleaseRequestSnapshot,
+        isPrivate ? PrivateReleaseRequestSnapshot : ReleaseRequestSnapshot,
         target.releaseRequest,
         SubmissionFindingCode.RELEASE_REQUEST_INVALID,
         'Release request',

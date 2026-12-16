@@ -14,6 +14,7 @@ import {
   SUBMISSION_SCAN_MESSAGE_ID_PREFIX,
   SUBMISSION_SCAN_MESSAGE_TYPE,
 } from '../../shared/constants/submission.constant.ts';
+import { ReleaseChannel } from '../../shared/constants/release-channel.constant.ts';
 import { Transactional } from '../../shared/decorators/transactional.decorator.ts';
 import {
   QUEUE_PROVIDER,
@@ -313,9 +314,10 @@ export class SubmissionService {
       sourceDraftVersion: data.sourceDraftVersion,
       createdById: userId,
       access: { unrestricted: false, publisherAccountId },
+      channel: ReleaseChannel.PUBLIC,
     });
 
-    if (await this.submissionRepo.findOpenSubmission(product.id)) {
+    if (await this.submissionRepo.findOpenSubmission(product.id, ReleaseChannel.PUBLIC)) {
       throw SubmissionAlreadyOpenException;
     }
 
@@ -323,6 +325,7 @@ export class SubmissionService {
       productId: product.id,
       workflowRevisionId: revision.id,
       number: await this.submissionRepo.getNextSubmissionNumber(product.id),
+      type: ReleaseChannel.PUBLIC,
       productSnapshot,
       releaseRequest: buildReleaseRequestSnapshot(data.releaseRequest),
       reviewContext: buildReviewContextSnapshot(data.reviewContext),

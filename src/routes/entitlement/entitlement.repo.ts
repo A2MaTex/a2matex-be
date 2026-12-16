@@ -9,6 +9,8 @@ import type {
   EntitlementGrantSourceValue,
   EntitlementStatusValue,
 } from '../../shared/constants/entitlement.constant.ts';
+import { ReleaseChannel } from '../../shared/constants/release-channel.constant.ts';
+import type { ReleaseChannelValue } from '../../shared/constants/release-channel.constant.ts';
 import type { ProductStatusType } from '../../shared/constants/product.constant.ts';
 import { PrismaService } from '../../shared/services/prisma.service.ts';
 import type { EntitlementAuditEntryType } from './entitlement.model.ts';
@@ -146,9 +148,12 @@ export class EntitlementRepo {
     return rows.length > 0;
   }
 
+  // Without the channel this returns whichever of the two rows the planner reaches first
+  // once a customer holds both a purchase and a private share for the same Product.
   async findByCustomerProductForUpdate(
     customerId: string,
     productId: string,
+    channel: ReleaseChannelValue,
   ): Promise<LockedEntitlement | null> {
     const rows = await this.prisma.$queryRaw<RawLockedEntitlement[]>`
       SELECT id, "customerId", status, "grantSource", "startsAt", "expiresAt",
@@ -157,6 +162,7 @@ export class EntitlementRepo {
       FROM "Entitlement"
       WHERE "customerId" = ${customerId}::uuid
         AND "productId" = ${productId}::uuid
+        AND channel = ${channel}::"ReleaseChannel"
       FOR UPDATE
     `;
     return rows[0] ? this.toLocked(rows[0]) : null;
@@ -196,6 +202,8 @@ export class EntitlementRepo {
       data: {
         customerId: input.customerId,
         productId: input.productId,
+        // Stated rather than left to the column default, like every other write path.
+        channel: ReleaseChannel.PUBLIC,
         status: EntitlementStatus.ACTIVE,
         grantSource: EntitlementGrantSource.ADMIN_GRANT,
         grantedById: input.grantedById,
@@ -265,9 +273,12 @@ export class EntitlementRepo {
   }
 
   // Read-only lookup used by the Order module for its response (spec 007 R8).
+  // The channel is a parameter rather than a default: a caller that forgets it is a
+  // compile error, not a row from the wrong channel.
   findForOrderSummary(
     customerId: string,
     productId: string,
+    channel: ReleaseChannelValue,
   ): Promise<{
     id: string;
     status: EntitlementStatusValue;
@@ -275,7 +286,7 @@ export class EntitlementRepo {
     expiresAt: Date | null;
   } | null> {
     return this.prisma.entitlement.findUnique({
-      where: { customerId_productId: { customerId, productId } },
+      where: { customerId_productId_channel: { customerId, productId, channel } },
       select: { id: true, status: true, startsAt: true, expiresAt: true },
     });
   }
@@ -327,7 +338,11 @@ export class EntitlementRepo {
   }
 
   // One statement so the expiry comparison uses the database clock.
-  async findUsage(customerId: string, productId: string): Promise<EntitlementUsageRow | null> {
+  async findUsage(
+    customerId: string,
+    productId: string,
+    channel: ReleaseChannelValue,
+  ): Promise<EntitlementUsageRow | null> {
     const rows = await this.prisma.$queryRaw<EntitlementUsageRow[]>`
       SELECT e.id,
              e.status,
@@ -338,6 +353,7 @@ export class EntitlementRepo {
       JOIN "Product" p ON p.id = e."productId"
       WHERE e."customerId" = ${customerId}::uuid
         AND e."productId" = ${productId}::uuid
+        AND e.channel = ${channel}::"ReleaseChannel"
     `;
     return rows[0] ?? null;
   }
@@ -360,16 +376,19 @@ export class EntitlementRepo {
       { id: string; startsAt: Date | string; expiresAt: Date | string | null }[]
     >`
       INSERT INTO "Entitlement" (
-        "customerId", "productId", status, "grantSource", "grantedById", "startsAt", "expiresAt",
+        "customerId", "productId", channel, status, "grantSource", "grantedById", "startsAt", "expiresAt",
         "latestOrderId", "latestProductOfferId", "oneTimePurchasedAt", "grantSnapshot"
       )
       VALUES (
-        ${input.customerId}::uuid, ${input.productId}::uuid, 'ACTIVE', 'ORDER', NULL,
+        ${input.customerId}::uuid, ${input.productId}::uuid, ${ReleaseChannel.PUBLIC}::"ReleaseChannel",
+        'ACTIVE', 'ORDER', NULL,
         ${input.startsAt}::timestamptz, ${input.expiresAt}::timestamptz,
         ${input.orderId}::uuid, ${input.productOfferId}::uuid,
         ${oneTimePurchasedAt}::timestamptz, ${grantSnapshot}::jsonb
       )
-      ON CONFLICT ("customerId", "productId") DO UPDATE
+      -- Must name all three columns of the unique key. A two-column clause raises 42P10
+      -- at runtime, on every purchase, with nothing earlier catching it.
+      ON CONFLICT ("customerId", "productId", channel) DO UPDATE
       SET status = 'ACTIVE',
           "grantSource" = 'ORDER',
           "grantedById" = NULL,
