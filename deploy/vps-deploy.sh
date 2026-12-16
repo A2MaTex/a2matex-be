@@ -58,21 +58,12 @@ printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdi
 log "Pulling images"
 compose pull --quiet
 
-# Run migrations as a one-off job BEFORE touching the running app. If this fails
-# the old app and Caddy keep serving; `up` would otherwise remove the old app
-# container while waiting on the migrate dependency.
-log "Applying database migrations"
-if ! compose run --rm migrate < /dev/null; then
-  echo "Migration failed. The previous app version is still running; nothing was replaced." >&2
-  printf 'IMAGE_REPO=%s\nIMAGE_TAG=%s\n' "$PREVIOUS_REPO" "$PREVIOUS_TAG" > "$DEPLOY_ENV_FILE"
-  docker logout ghcr.io >/dev/null 2>&1 || true
-  exit 1
-fi
-
-# Bring up the broker on its own first: this only adds a container, it never
-# replaces one that is serving. Then provision topics as a one-off job. A failure
-# in either step stops the deploy while the whole previous stack is still running -
-# the same protection `run --rm migrate` above gives the database.
+# Kafka goes BEFORE the migration, not after. Both steps below exit on failure and leave
+# the previous stack serving, which is the right protection - but only while the schema is
+# still the one that stack was built for. A migration that changes a constraint the old app
+# depends on turns that protection into an open-ended outage, because the old app keeps
+# answering against a schema it cannot use. Running the failure-prone steps first means a
+# broker problem stops the deploy with nothing changed at all.
 log "Starting Kafka broker"
 if ! compose up -d kafka; then
   echo "Kafka broker failed to start. The previous stack is still running; nothing was replaced." >&2
@@ -84,6 +75,18 @@ fi
 log "Provisioning Kafka topics"
 if ! compose run --rm kafka-init < /dev/null; then
   echo "Kafka topic provisioning failed. The previous stack is still running; nothing was replaced." >&2
+  printf 'IMAGE_REPO=%s\nIMAGE_TAG=%s\n' "$PREVIOUS_REPO" "$PREVIOUS_TAG" > "$DEPLOY_ENV_FILE"
+  docker logout ghcr.io >/dev/null 2>&1 || true
+  exit 1
+fi
+
+# Migrations run last before the swap, so the gap between "schema changed" and "new app
+# serving" is only the `up -d` below. If this fails the old app and Caddy keep serving on
+# the unchanged schema; `up` would otherwise remove the old app container while waiting on
+# the migrate dependency.
+log "Applying database migrations"
+if ! compose run --rm migrate < /dev/null; then
+  echo "Migration failed. The previous app version is still running; nothing was replaced." >&2
   printf 'IMAGE_REPO=%s\nIMAGE_TAG=%s\n' "$PREVIOUS_REPO" "$PREVIOUS_TAG" > "$DEPLOY_ENV_FILE"
   docker logout ghcr.io >/dev/null 2>&1 || true
   exit 1

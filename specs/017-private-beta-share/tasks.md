@@ -1665,3 +1665,85 @@ bao giờ là CUSTOMER, nên lúc đó chỉ còn cổng mới chặn được. 
 
 Đây là lần thứ hai trong tính năng này một ca "PASS vì lý do sai" chỉ lộ ra nhờ kiểm đột
 biến — lần đầu là chốt chặn kênh ở Phase 7.
+
+
+---
+
+## Sửa lỗi deploy (2026-12-16)
+
+### Cửa sổ `ON CONFLICT` — đo lại thì rộng hơn báo cáo trước
+
+Báo cáo T092 ghi cửa sổ là "giữa lúc migrate xong và lúc container app mới lên". Đọc
+`deploy/vps-deploy.sh` cho thấy giữa hai mốc đó còn **hai bước nữa**:
+
+```text
+compose run --rm migrate      ← schema đổi, app CŨ vẫn phục vụ
+compose up -d kafka           ← hỏng thì THOÁT, app cũ vẫn chạy
+compose run --rm kafka-init   ← hỏng thì THOÁT, app cũ vẫn chạy
+compose up -d                 ← app mới mới lên ở đây
+```
+
+Hai bước giữa **thoát khi hỏng và cố ý để app cũ tiếp tục phục vụ**. Với mọi migration khác
+đó là tính an toàn; với migration này nó biến một sự cố thoáng qua thành **gián đoạn mua hàng
+vô thời hạn**, và Kafka trượt healthcheck đã từng xảy ra trên VPS này.
+
+Tái hiện được lỗi, không phải suy đoán:
+
+```text
+ON CONFLICT ("customerId","productId")          → ERROR 42P10
+ON CONFLICT ("customerId","productId",channel)  → được chấp nhận
+```
+
+### Cách sửa ĐÃ THỬ rồi BỎ
+
+Thêm migration cầu nối tạo lại khoá 2 cột để cả hai phiên bản app cùng chạy được. **Đóng
+được cửa sổ** — đã đo, cả hai câu lệnh đều qua. Nhưng khoá 2 cột **chặn chính SC-007**: một
+người không thể giữ đồng thời quyền đã mua và quyền dùng thử trên cùng sản phẩm.
+`revoke-guard.local.spec.ts` gãy 2 ca ngay. Đã gỡ bỏ hoàn toàn, schema trở lại không lệch.
+
+Ghi lại vì nó trông rất hợp lý trên giấy.
+
+### Cách sửa ĐÃ ÁP — đổi thứ tự deploy, không đụng schema
+
+Đưa Kafka lên **trước** migrate:
+
+```text
+compose up -d kafka           ← hỏng ở đây: schema CÒN NGUYÊN, không mất gì
+compose run --rm kafka-init   ← hỏng ở đây: schema CÒN NGUYÊN
+compose run --rm migrate      ← schema đổi
+compose up -d                 ← app mới lên ngay sau đó
+```
+
+Hai bước hay hỏng nhất nay xảy ra khi schema còn là cái mà app cũ được dựng cho, nên "để app
+cũ tiếp tục phục vụ" trở lại đúng nghĩa an toàn. Cửa sổ còn lại chỉ là `migrate` → `up -d`,
+tính bằng giây, và không có nhánh nào thoát sớm trong khoảng đó.
+
+Không đổi schema, không đụng SC-007, không cần deploy hai nhịp. `bash -n` xanh.
+
+### Quyền `OWN` — `specs/017-private-beta-share/contracts/own-permissions.sql`
+
+Viết theo đúng mẫu `prisma/seeds/0020_publisher_own_permissions.sql` của nhánh
+`feat/seed-permissions` để nhánh đó hấp thụ nguyên vẹn. Chỉ insert row `Permission` scope
+`OWN`, **không** gán cho role — admin tự gán qua `PUT /api/v1/roles/:roleId/permissions`.
+
+Đã chạy thật: **9 dòng**, chạy lại thêm **0** (idempotent). Và nó cảnh báo đúng chỗ còn thiếu:
+
+```text
+WARNING: Thieu OWN cho GET /api/v1/statics/files/:staticId — tai goi beta se 403
+```
+
+Đó là món nợ `feat/seed-permissions` có sẵn, không phải thứ tính năng này sinh ra — nhưng
+thiếu nó thì **cửa tải gói beta trả 403**, nên seed phải nói ra thay vì im lặng.
+
+### Thứ tự deploy sau khi sửa
+
+```text
+1. merge feat/seed-permissions (hoac them 0020 + own-permissions.sql)
+2. deploy nhanh nay          — thu tu moi, cua so tinh bang giay
+3. npm run seed:permissions  — 9 row scope NULL + xoa cache
+4. chay own-permissions.sql  — 9 row scope OWN
+5. admin gan OWN cho PUBLISHER/CUSTOMER qua PUT /roles/:id/permissions
+6. npm run seed:clear-cache  — cache Redis khong co TTL
+```
+
+Bước 5 không bỏ được: seed chỉ tạo row, việc gán cho role là thao tác của admin.
