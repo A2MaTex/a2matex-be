@@ -10,11 +10,18 @@ export const PRIVATE_BETA_VERSION_PREFIX = '0.0.1-beta.';
 
 export const PRIVATE_BETA_DEFAULT_CHANGELOG = 'Beta build';
 
-// A private beta is handed to a named tester by the Publisher, so the floor is open.
-// Known cost: a tester on an older client downloads a package it cannot run and finds out
-// at execution time rather than being told to update. Accepted 2026-12-16.
-export const PRIVATE_BETA_MIN_LAUNCHER_VERSION = '0.0.0';
-export const PRIVATE_BETA_MIN_RUNTIME_VERSION = '0.0.0';
+// The Publisher never types these for a beta, so the server declares them. `0.0.0` was the
+// first choice and it was wrong: the packager refuses a network-enabled workflow whose
+// declared runtime floor is below what the compiled IR needs, so every such beta failed to
+// build. `1.0.0` clears today's highest node requirement.
+//
+// Still a guess, not a derivation — the authoritative number is `runtimeIr
+// .minimumRuntimeVersion`, computed as the max across the nodes actually used. If a future
+// node ever needs more than this, the build now fails with BUILD_FAILED and an email rather
+// than hanging, but the constant has to move. No node declares a launcher floor at all, so
+// that one stays a convention.
+export const PRIVATE_BETA_MIN_LAUNCHER_VERSION = '1.0.0';
+export const PRIVATE_BETA_MIN_RUNTIME_VERSION = '1.0.0';
 
 // The review block exists because the public schema demands one. Nothing reads it: a
 // private submission is approved by the scan, never by a person.

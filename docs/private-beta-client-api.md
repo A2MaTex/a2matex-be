@@ -1,9 +1,31 @@
 # Bản dùng thử riêng tư — tài liệu ghép nối cho Studio và Launcher
 
-Chín route cho publisher (Studio) và bốn route cho người dùng cuối (Launcher), cộng một
-đường tải gói riêng.
+Sáu route cho Studio, bốn route cho Launcher. Hai trong bốn route của Launcher cũng mở cho
+publisher, vì họ xem và tải bản dùng thử của chính mình bằng chính Launcher.
 
 Cập nhật: 2026-12-16. Nguồn: `specs/017-private-beta-share/`.
+
+## 0. Ai đọc phần nào
+
+| Mục | Studio | Launcher | Ghi chú |
+| --- | :---: | :---: | --- |
+| 1. Tổng quan | ✅ | ✅ | envelope, hai kênh, ba thứ dễ sai |
+| 2. Dựng bản dùng thử | ✅ | — | nút Build và màn theo dõi tiến độ |
+| 3. Mời và quản lý quyền | ✅ | — | mời, huỷ, xem ai giữ quyền, thu hồi |
+| 4. Nhận lời mời | — | ✅ | hộp lời mời, chấp nhận, thư viện, tải gói |
+| 5. Thư gửi publisher | 📖 | — | backend tự gửi; đọc để biết Studio **không** cần làm gì |
+| 6. Quyền truy cập | ✅ | ✅ | vì sao gặp `403` trơn |
+
+**Hai route Launcher mà publisher cũng dùng.** `GET /launcher/beta-products` (4.3) và
+`GET /products/:productId/beta/package-download` (4.4) cấp cho **cả** PUBLISHER lẫn CUSTOMER:
+một publisher mở Launcher sẽ thấy và tải được bản dùng thử của chính mình qua quan hệ sở hữu
+(`accessSource: "OWNER"`), không cần tự mời. Studio **không** gọi hai route này — Studio theo
+dõi bản dùng thử qua mục 2.2.
+
+Nói ngắn: **Studio là nơi tạo ra bản dùng thử và quyết ai được dùng. Launcher là nơi nhận và
+chạy nó.** Không route nào dùng chung giữa hai bên ngoài hai cái vừa nêu.
+
+---
 
 ## 1. Tổng quan
 
@@ -340,9 +362,12 @@ Ba điều khác với thư viện công khai:
   `DRAFT`, nên lọc theo trạng thái sẽ làm nó biến mất.
 - **Danh sách rỗng, không phải `403`**, khi người gọi không thoả nhánh nào.
 
-`minimumLauncherVersion` / `minimumRuntimeVersion` hiện trả `0.0.0` cho mọi bản dùng thử.
-Nghĩa là **chưa có chốt chặn tương thích**: Launcher đời cũ sẽ hỏng lúc chạy thay vì được báo
-cập nhật. Đây là giới hạn đã biết, không phải giá trị thật.
+`minimumLauncherVersion` / `minimumRuntimeVersion` trả `1.0.0` cho mọi bản dùng thử —
+publisher không khai hai giá trị này cho bản beta nên server khai hộ. Đây là **một hằng số,
+không phải giá trị suy ra từ workflow**: con số đúng nằm ở `runtimeIr.minimumRuntimeVersion`,
+tính bằng max qua các node thực dùng. Nếu một node nào đó đòi cao hơn `1.0.0`, lượt dựng sẽ
+thất bại với `buildFailure.code = "PACKAGE_INPUT_INVALID"` và publisher nhận thư — chứ không
+treo im lặng.
 
 ### 4.4 Tải gói
 

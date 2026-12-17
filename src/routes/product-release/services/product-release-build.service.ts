@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { PackageInputInvalidError } from './package-input-invalid.error.ts';
 import { PrivateBetaBuildNotifier } from '../../private-beta/build-notification.service.ts';
 import { ReleaseChannel } from '../../../shared/constants/release-channel.constant.ts';
 import type { ReleaseChannelValue } from '../../../shared/constants/release-channel.constant.ts';
@@ -203,6 +204,24 @@ export class ProjectReleaseService {
         ? BuildOutcome.RETRY
         : BuildOutcome.INVALID;
     } catch (error) {
+      // Input no retry can fix. Asking the queue to try again would loop until the message
+      // dead-letters, leaving the release at BUILDING and the Publisher never told.
+      if (error instanceof PackageInputInvalidError) {
+        buildFailureCode = BuildFailureCode.PACKAGE_INPUT_INVALID;
+        this.logger.error(
+          `Product release build rejected: unbuildable input submissionId=${body.submissionId} ` +
+            `releaseId=${productReleaseId ?? 'unclaimed'} reason=${error.message}`,
+        );
+        if (productReleaseId) {
+          await this.productReleaseRepo
+            .update(
+              { status: ProductReleaseStatus.BUILD_FAILED, buildFailureCode, updatedAt: new Date() },
+              productReleaseId,
+            )
+            .catch(() => {});
+        }
+        return BuildOutcome.INVALID;
+      }
       this.logger.error(
         `Product release build failed operation=${operation} submissionId=${body.submissionId} ` +
           `releaseId=${productReleaseId ?? 'unclaimed'} staticId=${candidate?.staticId ?? 'unclaimed'} ` +

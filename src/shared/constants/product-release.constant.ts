@@ -35,6 +35,7 @@ export const BuildFailureCode = {
   ALREADY_PUBLISHED: 'ALREADY_PUBLISHED',
   FAILED: 'FAILED',
   DISABLE_RELEASE: 'DISABLE_RELEASE',
+  PACKAGE_INPUT_INVALID: 'PACKAGE_INPUT_INVALID',
 } as const;
 
 export type BuildOutcomeType = (typeof BuildOutcome)[keyof typeof BuildOutcome];

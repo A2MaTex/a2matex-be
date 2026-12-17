@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { PackageInputInvalidError } from './package-input-invalid.error.ts';
 import * as yazl from 'yazl';
 import {
   BuildPackageInput,
@@ -143,13 +144,15 @@ export class ProductReleasePackageService {
     });
   }
 
+  // Thrown for input no retry can fix. The build service maps it to INVALID so the failure
+  // reaches the Publisher instead of looping until the message dead-letters.
   private validateInput(input: BuildPackageInput): void {
     if (!input.productId || !input.releaseId || !input.version) {
-      throw new Error('Missing release identity');
+      throw new PackageInputInvalidError('Missing release identity');
     }
 
     if (!input.minimumLauncherVersion || !input.minimumRuntimeVersion) {
-      throw new Error('Missing minimum version requirements');
+      throw new PackageInputInvalidError('Missing minimum version requirements');
     }
 
     if (
@@ -159,7 +162,7 @@ export class ProductReleasePackageService {
       !Array.isArray(input.runtimeIr.requiredCapabilities) ||
       !input.runtimeIr.requiredCapabilities.every((capability) => typeof capability === 'string')
     ) {
-      throw new Error('Invalid Runtime IR metadata');
+      throw new PackageInputInvalidError('Invalid Runtime IR metadata');
     }
     const nodes = input.runtimeIr.nodes;
     const hasCall =
@@ -181,7 +184,7 @@ export class ProductReleasePackageService {
         !parsed.success ||
         !isRuntimeVersionCompatible(input.minimumRuntimeVersion, parsed.data.minimumRuntimeVersion)
       )
-        throw new Error('Invalid network-enabled Runtime IR metadata');
+        throw new PackageInputInvalidError('Invalid network-enabled Runtime IR metadata');
     }
   }
 }
