@@ -9,6 +9,9 @@ import { WorkflowCompilerService } from '../../workflow-compiler/workflow-compil
 import { BASIC_NODE_DEFINITIONS } from '../../node-catalog/definitions/basic-node-definitions.ts';
 import type { ProductReleaseRepository } from '../../../shared/repositories/product-release.repo.ts';
 
+vi.mock('../../private-beta/build-notification.service.ts', () => ({
+  PrivateBetaBuildNotifier: class PrivateBetaBuildNotifier {},
+}));
 vi.mock('../services/product-release-package.service.ts', () => ({
   ProductReleasePackageService: class ProductReleasePackageService {},
 }));
@@ -123,6 +126,10 @@ function setup() {
     releases as never,
     statics as never,
     transactions as never,
+    {
+      notifyReady: vi.fn().mockResolvedValue(undefined),
+      notifyBuildFailed: vi.fn().mockResolvedValue(undefined),
+    } as never,
   );
   const build = () => service.build({ submissionId: SUBMISSION_ID, createdById: SUBMISSION_ID });
   return { build, submission, release, releases, packages, statics, transactions };
