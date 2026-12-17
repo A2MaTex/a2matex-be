@@ -11,6 +11,7 @@ import type {
 import {
   extractWorkflowNodeTypes,
   finalizeWorkflowRevisionContentHash,
+  hasConsistentNetworkRequirements,
   prepareWorkflowRevisionSourceSnapshot,
   requireAssetFreeWorkflow,
 } from '../workflow-revision.util.ts';
@@ -296,5 +297,98 @@ describe('T33 frozen external-network requirements', () => {
     });
     expect(invalidSource.editorGraph).toEqual(malformed);
     expect(invalidSource.capabilityManifest).not.toHaveProperty('networkRequirements');
+  });
+});
+
+// Reuse the delivered compiler fixture, rather than constructing another IR contract.
+function networkEvidence() {
+  const compiled = new WorkflowCompilerService({} as never).compileWorkflow(
+    httpParity.editorGraph,
+    httpParity.inputSchema,
+    BASIC_NODE_DEFINITIONS,
+  );
+  if (!compiled.success) throw new Error('Call API parity fixture must compile');
+  return {
+    runtimeIr: compiled.runtimeIr,
+    capabilityManifest: {
+      schemaVersion: 1,
+      capabilities: compiled.runtimeIr.requiredCapabilities,
+      networkRequirements: compiled.runtimeIr.networkRequirements,
+    },
+  };
+}
+
+describe('T40 frozen network consistency', () => {
+  it('accepts real compiled evidence without mutation and preserves pre-network documents', () => {
+    const evidence = networkEvidence();
+    const before = JSON.stringify(evidence);
+    expect(hasConsistentNetworkRequirements(evidence.capabilityManifest, evidence.runtimeIr)).toBe(
+      true,
+    );
+    expect(JSON.stringify(evidence)).toBe(before);
+    expect(
+      hasConsistentNetworkRequirements(
+        { capabilities: ['android.device.control'] },
+        { nodes: [{ type: 'android.tap' }] },
+      ),
+    ).toBe(true);
+    expect(hasConsistentNetworkRequirements({}, {})).toBe(true);
+  });
+
+  it('does not bypass checks when either side alone contains a network hint', () => {
+    for (const [manifest, document] of [
+      [{ capabilities: ['network.http.request'] }, {}],
+      [{}, { requiredCapabilities: ['network.http.request'] }],
+      [{}, { nodes: [{ type: 'network.http.request' }] }],
+      [{ networkRequirements: null }, {}],
+      [{}, { networkRequirements: null }],
+    ])
+      expect(hasConsistentNetworkRequirements(manifest, document)).toBe(false);
+  });
+
+  it('rejects missing, malformed, extra, unsorted and contradictory disclosures or capabilities', () => {
+    const { capabilityManifest, runtimeIr } = networkEvidence();
+    const valid = capabilityManifest.networkRequirements!;
+    for (const requirements of [
+      undefined,
+      null,
+      {},
+      { schemaVersion: 1, destinations: [] },
+      { ...valid, unexpected: true },
+      {
+        ...valid,
+        destinations: [{ origin: 'https://other.example.com', uploadsArtifacts: false }],
+      },
+      { ...valid, destinations: [{ ...valid.destinations[0], uploadsArtifacts: true }] },
+      { ...valid, destinations: [valid.destinations[0], valid.destinations[0]] },
+      {
+        ...valid,
+        destinations: [
+          { origin: 'https://z.example.com', uploadsArtifacts: false },
+          valid.destinations[0],
+        ],
+      },
+    ])
+      expect(
+        hasConsistentNetworkRequirements(
+          { ...capabilityManifest, networkRequirements: requirements },
+          runtimeIr,
+        ),
+      ).toBe(false);
+    expect(
+      hasConsistentNetworkRequirements({ ...capabilityManifest, capabilities: [] }, runtimeIr),
+    ).toBe(false);
+    expect(
+      hasConsistentNetworkRequirements(capabilityManifest, {
+        ...runtimeIr,
+        requiredCapabilities: [],
+      }),
+    ).toBe(false);
+    expect(
+      hasConsistentNetworkRequirements(capabilityManifest, {
+        ...runtimeIr,
+        networkRequirements: undefined,
+      }),
+    ).toBe(false);
   });
 });

@@ -29,6 +29,7 @@ import {
 } from '../../../shared/constants/submission.constant.ts';
 import { isUniqueConstraintPrismaError } from '../../../shared/utils/prisma.ts';
 import type { CreateProductReleaseInput } from '../../../shared/repositories/product-release.repo.ts';
+import { hasConsistentNetworkRequirements } from '../../workflow-revision/workflow-revision.util.ts';
 
 @Injectable()
 export class ProjectReleaseService {
@@ -100,6 +101,16 @@ export class ProjectReleaseService {
       if (existing?.status === ProductReleaseStatus.DISABLED) {
         this.logger.error(`Release of submission ${body.submissionId} is disabled, not rebuilding`);
         buildFailureCode = BuildFailureCode.DISABLE_RELEASE;
+        return BuildOutcome.INVALID;
+      }
+
+      operation = 'check_network_requirements';
+      if (!hasConsistentNetworkRequirements(submission.capabilityManifest, submission.runtimeIr)) {
+        buildFailureCode = BuildFailureCode.NETWORK_REQUIREMENTS_INVALID;
+        this.logger.error(
+          `Product release build rejected submissionId=${body.submissionId} ` +
+            `operation=${operation} code=${buildFailureCode}`,
+        );
         return BuildOutcome.INVALID;
       }
 

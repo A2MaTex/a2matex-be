@@ -81,7 +81,7 @@ export const SUBMISSION_CREATE_TX_MAX_WAIT_MS = 5_000;
 // Bump when the rule set changes. Recorded on every completed scan so an Admin can
 // tell which rules produced a stored result. 0.4.x reports validation and compilation
 // failures separately and stops before compilation when validation fails.
-export const SUBMISSION_SCANNER_VERSION = '0.4.0';
+export const SUBMISSION_SCANNER_VERSION = '0.4.1';
 
 // Stable machine-readable codes. Admin UIs branch on these, not on the messages.
 export const SubmissionFindingCode = {

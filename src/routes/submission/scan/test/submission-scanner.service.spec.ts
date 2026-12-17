@@ -807,3 +807,70 @@ describe('T33 Call API encrypted-package handoff', () => {
     expect(manifest).not.toHaveProperty('bindings');
   });
 });
+
+describe('T40 frozen network scan gate', () => {
+  function frozenNetworkSource() {
+    return prepareWorkflowRevisionSourceSnapshot({
+      draft: {
+        version: 1,
+        editorGraph: httpParity.editorGraph,
+        inputSchema: httpParity.inputSchema,
+        validationSummary: {},
+        contentHash: 'a'.repeat(64),
+      },
+      definitions: BASIC_NODE_DEFINITIONS.map(({ capabilities, ...fields }) => ({
+        ...fields,
+        contentHash: 'b'.repeat(64),
+        NodeDefinitionCapability: capabilities.map((code) => ({ Capability: { code } })),
+      })),
+    });
+  }
+
+  it('finalizes valid network evidence without making a configured request', () => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('No configured HTTP requests during scanning'));
+    try {
+      const scanner = new SubmissionScannerService(new WorkflowCompilerService({} as never));
+      const frozen = frozenNetworkSource();
+      const outcome = scanner.scan(target(frozen));
+      expect(outcome.scanStatus).toBe('PASSED');
+      expect(outcome.compilation).not.toBeNull();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it('reports disclosure mismatch as failed compilation without finalizing, preserving finalized hash corruption handling', () => {
+    const scanner = new SubmissionScannerService(new WorkflowCompilerService({} as never));
+    const frozen = frozenNetworkSource();
+    const valid = scanner.scan(target(frozen));
+    const changed = structuredClone(frozen);
+    changed.capabilityManifest.networkRequirements = {
+      schemaVersion: 1,
+      destinations: [{ origin: 'https://other.example.com', uploadsArtifacts: true }],
+    };
+    const outcome = scanner.scan(target(changed));
+    expect(outcome.scanStatus).toBe('FAILED_COMPILATION');
+    expect(outcome.compilation).toBeNull();
+    expect(outcome.result.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: SubmissionFindingCode.RUNTIME_IR_CAPABILITY_MISMATCH,
+          message: 'Frozen external network requirements do not match the compiled workflow',
+        }),
+      ]),
+    );
+    expect(JSON.stringify(outcome.result)).not.toContain('https://other.example.com');
+    expect(() =>
+      scanner.scan(
+        target({
+          ...changed,
+          runtimeIr: valid.compilation!.runtimeIr as Prisma.JsonObject,
+          contentHash: valid.compilation!.contentHash,
+        }),
+      ),
+    ).toThrow('Finalized Workflow Revision does not match its recorded hash');
+  });
+});

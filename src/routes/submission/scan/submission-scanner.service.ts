@@ -24,6 +24,7 @@ import { NodeDefinitionCatalogContract } from '../../node-catalog/node-definitio
 import {
   calculateWorkflowRevisionContentHash,
   finalizeWorkflowRevisionContentHash,
+  hasConsistentNetworkRequirements,
   requireJsonObject,
 } from '../../workflow-revision/workflow-revision.util.ts';
 import { WorkflowRevisionPayloadTooLargeException } from '../../workflow-revision/workflow-revision.error.ts';
@@ -95,9 +96,8 @@ function toFinding(diagnostic: ValidationDiagnostic, severity: Finding['severity
  * Validation and compilation return distinct terminal scan statuses. Unexpected exceptions
  * propagate to the handler's technical-error recovery path.
  *
- * Group 5's connector/capability policy rule is out of scope, not pending: there are no
- * connector nodes, and a capability is an Android permission the customer grants at run time
- * through the package manifest. Nothing is withheld at scan time.
+ * External-network disclosure must agree with the compiled frozen source. The Admin
+ * reviews that disclosure; this scanner never executes configured requests.
  */
 @Injectable()
 export class SubmissionScannerService {
@@ -344,6 +344,16 @@ export class SubmissionScannerService {
         error(
           SubmissionFindingCode.RUNTIME_IR_CAPABILITY_MISMATCH,
           'The compiled required capabilities do not match the frozen capability manifest',
+        ),
+      );
+      return { findings, truncated: compiled.validation.truncated, compiled: null };
+    }
+
+    if (!hasConsistentNetworkRequirements(source.capabilityManifest, compiled.runtimeIr)) {
+      findings.push(
+        error(
+          SubmissionFindingCode.RUNTIME_IR_CAPABILITY_MISMATCH,
+          'Frozen external network requirements do not match the compiled workflow',
         ),
       );
       return { findings, truncated: compiled.validation.truncated, compiled: null };
