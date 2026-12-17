@@ -11,6 +11,8 @@ import {
   CALL_API_TYPE,
   CALL_API_MIN_RUNTIME_VERSION,
   STRICT_SEMANTIC_VERSION_PATTERN,
+  SAVE_REPORT_TYPE,
+  SAVE_REPORT_MIN_RUNTIME_VERSION,
 } from '../node-catalog/node-catalog.constant.ts';
 import {
   EDITOR_GRAPH_IDENTIFIER_MAX_LENGTH,
@@ -41,6 +43,12 @@ import {
   parseCallApiJson,
 } from '../node-catalog/call-api.model.ts';
 import { canonicalJson, isRuntimeVersionCompatible } from '../node-catalog/node-catalog.util.ts';
+import {
+  SaveReportConfigContract,
+  saveReportColumns,
+  saveReportLiteralBudgetsValid,
+  isSaveReportValueValid,
+} from '../node-catalog/save-report.model.ts';
 
 const RuntimeIdentifier = z.string().trim().min(1).max(EDITOR_GRAPH_IDENTIFIER_MAX_LENGTH);
 const RuntimeFieldName = z.string().regex(/^[a-z][a-zA-Z0-9]{0,99}$/);
@@ -176,6 +184,39 @@ export const RuntimeIrNode = parseCallApiJson(
     })
     .strict()
     .superRefine((node, ctx) => {
+      if (node.type === SAVE_REPORT_TYPE) {
+        const config = SaveReportConfigContract.safeParse(node.config);
+        if (node.runtimeHandler !== SAVE_REPORT_TYPE || !config.success) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['config'],
+            message: 'Invalid Save Report Runtime contract',
+          });
+          return;
+        }
+        if (
+          Object.keys(node.inputs).length !== config.data.fields.length ||
+          !config.data.fields.every(({ inputKey, type }) => {
+            const input = Object.hasOwn(node.inputs, inputKey) ? node.inputs[inputKey] : undefined;
+            return (
+              input &&
+              (input.source !== WorkflowBindingKind.LITERAL ||
+                isSaveReportValueValid(input.value, type))
+            );
+          })
+        )
+          ctx.addIssue({
+            code: 'custom',
+            path: ['inputs'],
+            message: 'Save Report inputs must match its typed fields',
+          });
+        if (!saveReportLiteralBudgetsValid(config.data, node.inputs))
+          ctx.addIssue({
+            code: 'custom',
+            path: ['config', 'fields'],
+            message: 'Report exceeds the size limit',
+          });
+      }
       if (node.type !== CALL_API_TYPE) return;
       if (
         node.runtimeHandler !== CALL_API_TYPE ||
@@ -217,6 +258,29 @@ export const RuntimeIr = z
   })
   .strict()
   .superRefine((document, ctx) => {
+    let reportColumns: string | undefined;
+    document.nodes.forEach((node, index) => {
+      if (node.type !== SAVE_REPORT_TYPE) return;
+      const parsed = SaveReportConfigContract.safeParse(node.config);
+      if (!parsed.success) return;
+      const columns = JSON.stringify(saveReportColumns(parsed.data));
+      if (reportColumns !== undefined && reportColumns !== columns)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['nodes', index, 'config', 'fields'],
+          message: 'Use the same report columns in every Save Report node',
+        });
+      reportColumns ??= columns;
+    });
+    if (
+      reportColumns !== undefined &&
+      !isRuntimeVersionCompatible(document.minimumRuntimeVersion, SAVE_REPORT_MIN_RUNTIME_VERSION)
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['minimumRuntimeVersion'],
+        message: 'Save Report requires its supported Runtime version',
+      });
     const { requiredCapabilities } = document;
     if (new Set(requiredCapabilities).size !== requiredCapabilities.length) {
       ctx.addIssue({ code: 'custom', message: 'Required capabilities must be unique' });

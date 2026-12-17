@@ -132,3 +132,40 @@ describe('Find Item catalog compatibility', () => {
     );
   });
 });
+
+describe('Save Report catalog compatibility', () => {
+  it('filters by 0.4.0 and serializes typed metadata without changing older hashes', async () => {
+    const definitions = BASIC_NODE_DEFINITIONS.map((node) =>
+      storedDefinition(node.type, node.minimumRuntimeVersion),
+    );
+    const getActiveCatalog = vi.fn().mockResolvedValue(definitions);
+    const service = new NodeCatalogService({ getActiveCatalog } as unknown as NodeCatalogRepo);
+    const older = await service.getCatalog({ runtimeVersion: '0.3.0' });
+    const current = await service.getCatalog({ runtimeVersion: '0.4.0' });
+    expect(older.nodes.some(({ type }) => type === 'flow.save_report')).toBe(false);
+    expect(
+      JSON.parse(JSON.stringify(current)).nodes.find(
+        (n: { type: string }) => n.type === 'flow.save_report',
+      ),
+    ).toMatchObject({
+      capabilities: [],
+      inputSchema: {
+        dynamicInputs: {
+          reportValue: {
+            bindingKeyFrom: 'config.fields[].inputKey',
+            valueTypeFrom: 'config.fields[].type',
+          },
+        },
+      },
+    });
+    getActiveCatalog.mockResolvedValue(
+      definitions.filter(({ type }) => type !== 'flow.save_report'),
+    );
+    expect((await service.getCatalog({ runtimeVersion: '0.3.0' })).catalogHash).toBe(
+      older.catalogHash,
+    );
+    expect((await service.getCatalog({ runtimeVersion: '0.4.0' })).catalogHash).not.toBe(
+      current.catalogHash,
+    );
+  });
+});

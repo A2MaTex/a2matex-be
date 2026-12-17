@@ -392,3 +392,60 @@ describe('T40 frozen network consistency', () => {
     ).toBe(false);
   });
 });
+
+describe('Save Report frozen compilation', () => {
+  it('preserves mappings, columns and input schema independently of active definitions', () => {
+    const parity = JSON.parse(
+      readFileSync(
+        new URL('../../workflow-validation/test/fixtures/save-report-parity.json', import.meta.url),
+        'utf8',
+      ),
+    );
+    const compiler = new WorkflowCompilerService({} as never);
+    const types = extractWorkflowNodeTypes(parity.editorGraph);
+    const definitions = BASIC_NODE_DEFINITIONS.filter(({ type }) => types.includes(type)).map(
+      ({ capabilities, ...fields }) => ({
+        ...structuredClone(fields),
+        contentHash: 'b'.repeat(64),
+        NodeDefinitionCapability: capabilities.map((code) => ({ Capability: { code } })),
+      }),
+    );
+    const source = prepareWorkflowRevisionSourceSnapshot({
+      draft: draft({ editorGraph: parity.editorGraph, inputSchema: parity.inputSchema }),
+      definitions,
+    });
+    const manifest = source.nodeDefinitionManifest.definitions as unknown as Array<
+      Record<string, unknown> & { capabilityCodes: string[] }
+    >;
+    const frozen = manifest.map(({ contentHash: _contentHash, capabilityCodes, ...fields }) => ({
+      ...fields,
+      capabilities: capabilityCodes,
+    }));
+    definitions.find((d) => d.type === 'flow.save_report')!.description =
+      'A later active definition';
+    const compiled = compiler.compileWorkflow(source.editorGraph, source.inputSchema, frozen);
+    expect(compiled.success).toBe(true);
+    if (!compiled.success) return;
+    expect(compiled.runtimeIr).toEqual(parity.runtimeIr);
+    expect(source.inputSchema).toEqual(parity.inputSchema);
+    expect(source.capabilityManifest).toEqual({ schemaVersion: 1, capabilities: [] });
+    const hash = finalizeWorkflowRevisionContentHash({
+      source,
+      runtimeIr: compiled.runtimeIr as unknown as Prisma.JsonObject,
+    });
+    expect(hash).toHaveLength(64);
+    expect(JSON.parse(JSON.stringify(compiled.runtimeIr))).toEqual(parity.runtimeIr);
+    const altered = structuredClone(compiled.runtimeIr);
+    (
+      altered.nodes.find((n) => n.type === 'flow.save_report')!.config.fields as Array<{
+        name: string;
+      }>
+    )[0].name = 'Other';
+    expect(
+      finalizeWorkflowRevisionContentHash({
+        source,
+        runtimeIr: altered as unknown as Prisma.JsonObject,
+      }),
+    ).not.toBe(hash);
+  });
+});

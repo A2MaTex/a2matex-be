@@ -12,8 +12,10 @@ import {
 import { readFileSync, mkdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
+import { inflateRawSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { KeyService } from '../../../shared/services/key.service.ts';
+import { ProductReleasePackageService } from '../../product-release/services/product-release-package.service.ts';
 import { ExecutionAuthorizationSigner } from '../execution-authorization.signer.ts';
 import {
   ExecutionLeaseClaims,
@@ -399,4 +401,105 @@ it('pins the Backend reauthorization handoff and verifies new-key opening, repla
   ).toThrow();
   content.fill(0);
   initial.fill(0);
+});
+
+// Same in-memory ZIP reader used by the scanner tests; no filesystem extraction.
+function packageEntries(bytes: Buffer): Map<string, Buffer> {
+  const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  let offset = bytes.readUInt32LE(end + 16);
+  const result = new Map<string, Buffer>();
+  for (let i = 0; i < bytes.readUInt16LE(end + 10); i++) {
+    const nameSize = bytes.readUInt16LE(offset + 28),
+      extra = bytes.readUInt16LE(offset + 30),
+      comment = bytes.readUInt16LE(offset + 32);
+    const name = bytes.subarray(offset + 46, offset + 46 + nameSize).toString('utf8');
+    const local = bytes.readUInt32LE(offset + 42);
+    const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
+    const data = bytes.subarray(start, start + bytes.readUInt32LE(offset + 20));
+    result.set(name, bytes.readUInt16LE(offset + 10) === 8 ? inflateRawSync(data) : data);
+    offset += 46 + nameSize + extra + comment;
+  }
+  return result;
+}
+
+it('keeps Save Report mappings inside the encrypted workflow package', async () => {
+  const parity = JSON.parse(
+    readFileSync(
+      new URL('../../workflow-validation/test/fixtures/save-report-parity.json', import.meta.url),
+      'utf8',
+    ),
+  );
+  const keys = new KeyService();
+  keys.onModuleInit();
+  const encrypt = vi.spyOn(keys, 'encrypt');
+  try {
+    const releaseId = '22222222-2222-4222-8222-222222222222';
+    const result = await new ProductReleasePackageService(keys).buildPackage({
+      productId: '11111111-1111-4111-8111-111111111111',
+      releaseId,
+      version: '1.0.0',
+      minimumLauncherVersion: '0.1.0',
+      minimumRuntimeVersion: '0.4.0',
+      runtimeIr: parity.runtimeIr,
+      inputSchema: parity.inputSchema,
+    });
+    expect(encrypt).toHaveBeenCalledOnce();
+    const entries = packageEntries(result.packageBuffer);
+    expect([...entries.keys()]).toEqual(['manifest.json', 'workflow.enc', 'input-schema.json']);
+    const manifest = JSON.parse(entries.get('manifest.json')!.toString('utf8'));
+    const workflow = entries.get(manifest.workflow.path)!;
+    expect(manifest.workflow.path).toBe('workflow.enc');
+    expect(createHash('sha256').update(workflow).digest('hex')).toBe(manifest.workflow.sha256);
+    expect(JSON.parse(entries.get('input-schema.json')!.toString('utf8'))).toEqual(
+      parity.inputSchema,
+    );
+    expect(Buffer.from(manifest.workflow.encryption.nonce, 'base64')).toEqual(result.contentNonce);
+    expect(result.packageBuffer.includes(Buffer.from('flow.save_report'))).toBe(false);
+    const restored = await keys.withKey(
+      releaseId,
+      result.wrappedKey,
+      result.contentKeyNonce,
+      async (key) =>
+        JSON.parse(
+          keys
+            .decrypt(
+              {
+                ciphertext: workflow,
+                nonce: Buffer.from(manifest.workflow.encryption.nonce, 'base64'),
+              },
+              key,
+            )
+            .toString('utf8'),
+        ),
+    );
+    expect(restored).toEqual(parity.runtimeIr);
+    await expect(
+      new ProductReleasePackageService(keys).buildPackage({
+        productId: '11111111-1111-4111-8111-111111111111',
+        releaseId,
+        version: '1.0.0',
+        minimumLauncherVersion: '0.1.0',
+        minimumRuntimeVersion: '0.3.0',
+        runtimeIr: parity.runtimeIr,
+        inputSchema: parity.inputSchema,
+      }),
+    ).rejects.toThrow('Invalid report-enabled Runtime IR metadata');
+    const invalid = structuredClone(parity.runtimeIr);
+    invalid.nodes.find((node: { type: string }) => node.type === 'flow.save_report').config.mode =
+      'APPEND';
+    await expect(
+      new ProductReleasePackageService(keys).buildPackage({
+        productId: '11111111-1111-4111-8111-111111111111',
+        releaseId,
+        version: '1.0.0',
+        minimumLauncherVersion: '0.1.0',
+        minimumRuntimeVersion: '0.4.0',
+        runtimeIr: invalid,
+        inputSchema: parity.inputSchema,
+      }),
+    ).rejects.toThrow('Invalid report-enabled Runtime IR metadata');
+    expect(encrypt).toHaveBeenCalledOnce();
+  } finally {
+    encrypt.mockRestore();
+  }
 });

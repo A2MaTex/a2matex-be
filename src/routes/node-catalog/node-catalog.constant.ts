@@ -62,6 +62,10 @@ export const NODE_FIELD_NAME_MAX_LENGTH = 100;
 export const NODE_CAPABILITY_CODE_MAX_LENGTH = 255;
 
 export const DEFAULT_FLOW_NODE_TIMEOUT_MS = 1_000;
+export const SAVE_REPORT_TYPE = 'flow.save_report';
+export const SAVE_REPORT_MIN_RUNTIME_VERSION = '0.4.0';
+export const SAVE_REPORT_MAX_BYTES = 64 * 1024;
+export const SAVE_REPORT_SCALAR_TYPES = ['string', 'number', 'boolean'] as const;
 export const CALL_API_TYPE = NodeCapability.NETWORK_HTTP_REQUEST;
 export const CALL_API_MIN_RUNTIME_VERSION = '0.4.0';
 export const DEFAULT_CALL_API_TIMEOUT_MS = 30_000;
