@@ -13,10 +13,13 @@ import {
   DEFAULT_CALL_API_TIMEOUT_MS,
   CALL_API_MAX_ARTIFACT_BYTES,
   CALL_API_MAX_RESPONSE_TEXT_BYTES,
+  SAVE_REPORT_TYPE,
+  SAVE_REPORT_MIN_RUNTIME_VERSION,
 } from '../node-catalog.constant.ts';
 import type { NodeDefinitionType } from '../node-definition.model.ts';
 import { WorkflowBindingKind } from '../../../shared/constants/workflow-validation.constant.ts';
 import { CALL_API_CONFIG_SCHEMA } from '../call-api.model.ts';
+import { SAVE_REPORT_CONFIG_SCHEMA } from '../save-report.model.ts';
 
 const EMPTY_OBJECT_SCHEMA: NodeDefinitionType['configSchema'] = {
   type: 'object',
@@ -259,6 +262,30 @@ export const FLOW_NODE_DEFINITIONS: NodeDefinitionType[] = [
     outputSchema: EMPTY_OBJECT_SCHEMA,
     outputPorts: { ports: [SUCCESS_PORT, ERROR_PORT] },
     editorHints: {},
+    capabilities: [],
+  },
+  {
+    type: SAVE_REPORT_TYPE,
+    name: 'Save Report',
+    description: 'Save selected results for this device execution.',
+    category: NodeCategory.FLOW,
+    runtimeHandler: SAVE_REPORT_TYPE,
+    minimumRuntimeVersion: SAVE_REPORT_MIN_RUNTIME_VERSION,
+    defaultTimeoutMs: DEFAULT_FLOW_NODE_TIMEOUT_MS,
+    configSchema: SAVE_REPORT_CONFIG_SCHEMA,
+    inputSchema: {
+      ...EMPTY_OBJECT_SCHEMA,
+      dynamicInputs: {
+        reportValue: {
+          bindingKeyFrom: 'config.fields[].inputKey',
+          valueTypeFrom: 'config.fields[].type',
+          bindingKinds: ALL_BINDING_DEFINITIONS,
+        },
+      },
+    },
+    outputSchema: EMPTY_OBJECT_SCHEMA,
+    outputPorts: { ports: [SUCCESS_PORT, ERROR_PORT] },
+    editorHints: { bindingKinds: ALL_BINDING_KINDS },
     capabilities: [],
   },
   {

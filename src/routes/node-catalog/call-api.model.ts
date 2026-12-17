@@ -18,21 +18,7 @@ import {
   NODE_FIELD_NAME_PATTERN,
 } from './node-catalog.constant.ts';
 import { WORKFLOW_INPUT_MAX_FIELDS } from '../workflow-compiler/workflow-compiler.constant.ts';
-
-/** Count encoding/json's compact UTF-8 representation, without changing stored JSON. */
-function requestJsonBytes(value: unknown): number {
-  let negativeZeros = 0;
-  const encoded = JSON.stringify(value, (_key, child: unknown) => {
-    if (Object.is(child, -0)) negativeZeros++;
-    return child;
-  });
-  // Go escapes these characters as six ASCII bytes. JSON.stringify normalizes -0 to 0.
-  const escaped = encoded.replace(
-    /[<>&\u2028\u2029]/g,
-    (character) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'),
-  );
-  return Buffer.byteLength(escaped, 'utf8') + negativeZeros;
-}
+import { goJsonBytes as requestJsonBytes } from './node-catalog.util.ts';
 
 /** Preserve row order and duplicates while matching net/url.QueryEscape. */
 function requestForm(rows: Array<[string, string]>): string {

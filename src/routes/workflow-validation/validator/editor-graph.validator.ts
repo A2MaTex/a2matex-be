@@ -22,9 +22,11 @@ import {
   NodeErrorPolicy,
   NodeOutputPort,
   CALL_API_TYPE,
+  SAVE_REPORT_TYPE,
 } from '../../node-catalog/node-catalog.constant.ts';
 import { validateFindItemConfig } from './find-item.validator.ts';
 import { validateCallApiConfig } from './call-api.validator.ts';
+import { validateSaveReports } from './save-report.validator.ts';
 
 type IndexedEdge = EditorGraphType['edges'][number] & { index: number };
 
@@ -395,7 +397,7 @@ export function validateEditorGraphCatalog(
       errors.push(...validateCallApiConfig(node, index));
     } else if (node.type === ANDROID_FIND_ITEM_TYPE) {
       errors.push(...validateFindItemConfig(node, index));
-    } else if (node.type !== SWITCH_TYPE) {
+    } else if (node.type !== SWITCH_TYPE && node.type !== SAVE_REPORT_TYPE) {
       errors.push(...validateNodeTargeting(node, index, definition));
     }
     if (
@@ -473,6 +475,7 @@ export function validateEditorGraphCatalog(
   });
 
   return errors.concat(
+    validateSaveReports(graph, definitionByType),
     validateSwitches(graph, definitionByType.has(SWITCH_TYPE)).diagnostics,
     validateNodeBindings(graph, definitionByType, workflowInputSchema),
   );

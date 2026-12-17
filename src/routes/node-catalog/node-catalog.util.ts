@@ -1,5 +1,19 @@
 import { createHash } from 'node:crypto';
 
+/** Count Go encoding/json's compact UTF-8 representation without changing stored JSON. */
+export function goJsonBytes(value: unknown): number {
+  let negativeZeros = 0;
+  const encoded = JSON.stringify(value, (_key, child: unknown) => {
+    if (Object.is(child, -0)) negativeZeros++;
+    return child;
+  });
+  const escaped = encoded.replace(
+    /[<>&\u2028\u2029]/g,
+    (character) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'),
+  );
+  return Buffer.byteLength(escaped, 'utf8') + negativeZeros;
+}
+
 function normalizeForCanonicalJson(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(normalizeForCanonicalJson);

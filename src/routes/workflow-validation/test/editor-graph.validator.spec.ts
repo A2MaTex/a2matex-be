@@ -1532,3 +1532,144 @@ describe('T33 Call API binding/compiler acceptance', () => {
     }
   });
 });
+
+describe('Save Report authoring and compiler parity', () => {
+  const parity = JSON.parse(
+    fs.readFileSync(new URL('./fixtures/save-report-parity.json', import.meta.url), 'utf8'),
+  ) as {
+    definition: unknown;
+    editorGraph: EditorGraphType;
+    inputSchema: unknown;
+    runtimeIr: RuntimeIrType;
+    cases: Array<{
+      name: string;
+      valid: boolean;
+      nodeOverrides?: Record<string, Partial<EditorGraphType['nodes'][number]>>;
+      extraReport?: EditorGraphType['nodes'][number];
+      inputSchema?: unknown;
+      validation: {
+        status: string;
+        errors: Array<{ code: string; nodeId?: string; path: Array<string | number> }>;
+      };
+      expectedReportNodes?: RuntimeIrType['nodes'];
+      expectedMinimumRuntimeVersion?: string;
+    }>;
+  };
+  const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);
+
+  it.each(parity.cases)('$name', (testCase) => {
+    const graph = structuredClone(parity.editorGraph);
+    graph.nodes = graph.nodes.map((node) => ({ ...node, ...testCase.nodeOverrides?.[node.id] }));
+    if (testCase.extraReport) {
+      graph.nodes.splice(-1, 0, testCase.extraReport);
+      graph.edges[2].targetNodeId = testCase.extraReport.id;
+      graph.edges.push({
+        id: 'e4',
+        sourceNodeId: testCase.extraReport.id,
+        sourcePort: 'success',
+        targetNodeId: 'end',
+      });
+    }
+    const before = structuredClone(graph);
+    const result = compiler.compileWorkflow(
+      graph,
+      testCase.inputSchema ?? parity.inputSchema,
+      BASIC_NODE_DEFINITIONS,
+    );
+    expect(result.success).toBe(testCase.valid);
+    expect(result.validation.status).toBe(testCase.validation.status);
+    expect(
+      result.validation.errors.map(({ code, nodeId, path }) => ({ code, nodeId, path })),
+    ).toEqual(testCase.validation.errors);
+    expect(graph).toEqual(before);
+    expect(JSON.stringify(result.validation)).not.toContain('private');
+    if (result.success) {
+      expect(result.runtimeIr.nodes.filter(({ type }) => type === 'flow.save_report')).toEqual(
+        testCase.expectedReportNodes,
+      );
+      expect(result.runtimeIr.minimumRuntimeVersion).toBe(testCase.expectedMinimumRuntimeVersion);
+      expect(result.runtimeIr.requiredCapabilities).toEqual([]);
+      expect(result.runtimeIr).not.toHaveProperty('reportSchema');
+      expect(result.runtimeIr).not.toHaveProperty('networkRequirements');
+    }
+  });
+
+  it('keeps producer success-path checks, old workflow versions and immutable catalog inputs', () => {
+    expect(parity.definition).toEqual(
+      BASIC_NODE_DEFINITIONS.find(({ type }) => type === 'flow.save_report'),
+    );
+    const baseline = compiler.compileWorkflow(
+      parity.editorGraph,
+      parity.inputSchema,
+      BASIC_NODE_DEFINITIONS,
+    );
+    expect(baseline.success && baseline.runtimeIr).toEqual(parity.runtimeIr);
+    const graph = structuredClone(parity.editorGraph);
+    graph.nodes[1].errorPolicy = 'ERROR_BRANCH';
+    graph.edges.push({
+      id: 'error',
+      sourceNodeId: 'delay',
+      sourcePort: 'error',
+      targetNodeId: 'report',
+    });
+    const failed = compiler.compileWorkflow(graph, parity.inputSchema, BASIC_NODE_DEFINITIONS);
+    expect(failed.validation.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'NODE_VALUE_BINDING_INVALID',
+          path: ['nodes', 2, 'bindings', 'value4'],
+        }),
+      ]),
+    );
+    graph.nodes = graph.nodes.filter(({ id }) => id !== 'report');
+    graph.nodes[1].errorPolicy = 'STOP';
+    graph.edges = [
+      { id: 'e1', sourceNodeId: 'start', sourcePort: 'success', targetNodeId: 'delay' },
+      { id: 'e2', sourceNodeId: 'delay', sourcePort: 'success', targetNodeId: 'end' },
+    ];
+    const old = compiler.compileWorkflow(graph, parity.inputSchema, BASIC_NODE_DEFINITIONS);
+    expect(old.success && old.runtimeIr.minimumRuntimeVersion).toBe('0.1.0');
+    expect(
+      BASIC_NODE_DEFINITIONS.find(({ type }) => type === 'flow.save_report')!.inputSchema
+        .properties,
+    ).toEqual({});
+  });
+
+  it('binds configured API response outputs without changing network requirements', () => {
+    const graph = structuredClone(parity.editorGraph);
+    const login: EditorGraphType['nodes'][number] = {
+      id: 'login',
+      type: 'network.http.request',
+      config: {
+        method: 'POST',
+        origin: 'https://api.example.com',
+        query: [],
+        headers: [],
+        authorization: { type: 'NONE' },
+        body: { type: 'NONE' },
+        responseMode: 'REQUIRE_2XX',
+        responseFields: [{ name: 'staticId', pointer: '/id', type: 'string', required: true }],
+      },
+      bindings: { requestPath: { kind: 'LITERAL', value: '/upload' } },
+      errorPolicy: 'STOP',
+      editor: { x: 0, y: 0 },
+    };
+    graph.nodes.splice(2, 0, login);
+    graph.nodes[3].bindings.value1 = { kind: 'NODE_OUTPUT', nodeId: 'login', field: 'staticId' };
+    graph.edges[1].targetNodeId = 'login';
+    graph.edges.push({
+      id: 'e4',
+      sourceNodeId: 'login',
+      sourcePort: 'success',
+      targetNodeId: 'report',
+    });
+    const result = compiler.compileWorkflow(graph, parity.inputSchema, BASIC_NODE_DEFINITIONS);
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.runtimeIr.requiredCapabilities).toEqual(['network.http.request']);
+    expect(result.runtimeIr.networkRequirements).toEqual({
+      schemaVersion: 1,
+      destinations: [{ origin: 'https://api.example.com', uploadsArtifacts: false }],
+    });
+  });
+});

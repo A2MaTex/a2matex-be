@@ -1,4 +1,12 @@
 import { z } from 'zod';
+import {
+  SaveReportConfigContract,
+  isSaveReportValueValid,
+  saveReportInputs,
+  saveReportLiteralBudgetsValid,
+} from '../save-report.model.ts';
+import { SAVE_REPORT_TYPE, SAVE_REPORT_MAX_BYTES } from '../node-catalog.constant.ts';
+import { goJsonBytes } from '../node-catalog.util.ts';
 import { FindItemConfigContract } from '../find-item.model.ts';
 import { WorkflowNodeDefinition } from '../../workflow-validation/workflow-validation.model.ts';
 import { readFileSync } from 'node:fs';
@@ -75,11 +83,11 @@ describe('NodeDefinitionContract', () => {
     }
   });
 
-  it('validates all 20 predefined authoring nodes', () => {
+  it('validates all 21 predefined authoring nodes', () => {
     const result = NodeDefinitionCatalogContract.parse(BASIC_NODE_DEFINITIONS);
 
-    expect(result).toHaveLength(20);
-    expect(new Set(result.map(({ type }) => type)).size).toBe(20);
+    expect(result).toHaveLength(21);
+    expect(new Set(result.map(({ type }) => type)).size).toBe(21);
   });
 
   it('publishes the exact Read Text and combined Check Element contracts', () => {
@@ -761,4 +769,173 @@ describe('T33 Call API catalog and config', () => {
     ] as const)
       expect(isCallApiValueValid(value, location)).toBe(false);
   });
+});
+
+describe('Save Report definition and scalar contracts', () => {
+  const config = { fields: [{ name: 'Result', type: 'string' as const, inputKey: 'value1' }] };
+  const definition = BASIC_NODE_DEFINITIONS.find(({ type }) => type === SAVE_REPORT_TYPE)!;
+
+  it('publishes strict typed metadata and refuses corrupted system definitions', () => {
+    expect(NodeDefinitionContract.parse(definition)).toMatchObject({
+      runtimeHandler: SAVE_REPORT_TYPE,
+      minimumRuntimeVersion: '0.4.0',
+      capabilities: [],
+      inputSchema: { dynamicInputs: { reportValue: { valueTypeFrom: 'config.fields[].type' } } },
+      outputSchema: { properties: {}, required: [] },
+    });
+    for (const override of [
+      { runtimeHandler: 'flow.set_variable' },
+      { minimumRuntimeVersion: '0.3.0' },
+      { category: 'UTILITY' },
+      { capabilities: ['android.device.control'] },
+      { inputSchema: { ...definition.inputSchema, dynamicInputs: {} } },
+      { inputSchema: { ...definition.inputSchema, required: ['value'] } },
+      { outputSchema: { ...definition.outputSchema, properties: { value: { type: 'string' } } } },
+      { configSchema: { ...definition.configSchema, required: [] } },
+      { outputPorts: { ports: ['success'] } },
+      { editorHints: { bindingKinds: ['LITERAL'] } },
+    ])
+      expect(NodeDefinitionContract.safeParse({ ...definition, ...override }).success).toBe(false);
+    const first = saveReportInputs(config);
+    first.properties.value1.type = 'boolean';
+    expect(saveReportInputs(config).properties.value1.type).toBe('string');
+    expect(definition.inputSchema.properties).toEqual({});
+  });
+
+  it('keeps Unicode labels and rejects malformed, duplicate or oversized definitions', () => {
+    for (const name of ['Shop name', 'Cửa hàng 📷', '📷'.repeat(100), '__proto__'])
+      expect(
+        SaveReportConfigContract.safeParse({ fields: [{ ...config.fields[0], name }] }).success,
+      ).toBe(true);
+    for (const name of [
+      '',
+      ' leading',
+      'trailing\u00a0',
+      '\ufeffstart',
+      'a\u0085b',
+      '\ud800',
+      '📷'.repeat(101),
+    ])
+      expect(
+        SaveReportConfigContract.safeParse({ fields: [{ ...config.fields[0], name }] }).success,
+      ).toBe(false);
+    for (const bad of [
+      { fields: [] },
+      { ...config, mode: 'APPEND' },
+      { fields: [{ ...config.fields[0], required: false }] },
+      { fields: [config.fields[0], { ...config.fields[0], inputKey: 'value2' }] },
+      { fields: [config.fields[0], { ...config.fields[0], name: 'Other' }] },
+      { fields: [{ ...config.fields[0], type: 'integer' }] },
+      { fields: [{ ...config.fields[0], inputKey: 'bad_key' }] },
+    ])
+      expect(SaveReportConfigContract.safeParse(bad).success).toBe(false);
+    const fields = Array.from({ length: 100 }, (_, i) => ({
+      name: 'Column ' + i,
+      type: 'string',
+      inputKey: 'value' + i,
+    }));
+    expect(SaveReportConfigContract.safeParse({ fields }).success).toBe(true);
+    expect(
+      SaveReportConfigContract.safeParse({
+        fields: [...fields, { name: 'Extra', type: 'string', inputKey: 'extra' }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('counts encoded snapshots, safe object keys and mixed-source lower bounds', () => {
+    const size = SAVE_REPORT_MAX_BYTES - goJsonBytes({ Result: '' });
+    for (const [count, valid] of [
+      [size, true],
+      [size + 1, false],
+    ] as const)
+      expect(
+        saveReportLiteralBudgetsValid(config, {
+          value1: { kind: 'LITERAL', value: 'a'.repeat(count) },
+        }),
+      ).toBe(valid);
+    const escaped = { fields: [{ ...config.fields[0], name: '<&\u2028📷' }] };
+    const count = SAVE_REPORT_MAX_BYTES - goJsonBytes({ '<&\u2028📷': '' });
+    expect(
+      saveReportLiteralBudgetsValid(escaped, {
+        value1: { source: 'LITERAL', value: 'a'.repeat(count) },
+      }),
+    ).toBe(true);
+    expect(
+      saveReportLiteralBudgetsValid(escaped, {
+        value1: { source: 'LITERAL', value: 'a'.repeat(count + 1) },
+      }),
+    ).toBe(false);
+    const proto = { fields: [{ ...config.fields[0], name: '__proto__' }] };
+    expect(
+      saveReportLiteralBudgetsValid(proto, {
+        value1: { kind: 'LITERAL', value: 'a'.repeat(SAVE_REPORT_MAX_BYTES) },
+      }),
+    ).toBe(false);
+    const mixed = {
+      fields: [...config.fields, { name: 'OK', type: 'boolean' as const, inputKey: 'value2' }],
+    };
+    const limit = SAVE_REPORT_MAX_BYTES - goJsonBytes({ Result: '', OK: true });
+    expect(
+      saveReportLiteralBudgetsValid(mixed, {
+        value1: { kind: 'LITERAL', value: 'x'.repeat(limit) },
+        value2: { kind: 'GLOBAL_VARIABLE', name: 'ok' },
+      }),
+    ).toBe(true);
+    expect(
+      saveReportLiteralBudgetsValid(mixed, {
+        value1: { kind: 'LITERAL', value: 'x'.repeat(limit + 1) },
+      }),
+    ).toBe(false);
+    expect(goJsonBytes({ n: -0 })).toBe(Buffer.byteLength('{"n":-0}'));
+    for (const [value, type, valid] of [
+      ['', 'string', true],
+      ['Việt 📷', 'string', true],
+      [false, 'boolean', true],
+      [0, 'number', true],
+      [1.5, 'number', true],
+      [-0, 'number', true],
+      [Number.MAX_SAFE_INTEGER, 'number', true],
+      [Number.MAX_SAFE_INTEGER + 1, 'number', false],
+      [NaN, 'number', false],
+      [Infinity, 'number', false],
+      [null, 'string', false],
+      [{}, 'string', false],
+      ['\ud800', 'string', false],
+      ['2', 'number', false],
+    ] as const)
+      expect(isSaveReportValueValid(value, type)).toBe(valid);
+  });
+});
+
+it('matches portable Save Report Unicode and byte-boundary vectors', () => {
+  const fixture = JSON.parse(
+    readFileSync(
+      new URL('../../workflow-validation/test/fixtures/save-report-parity.json', import.meta.url),
+      'utf8',
+    ),
+  ) as {
+    nameCases: Array<{ name: string; value: string; repeat?: number; valid: boolean }>;
+    sizeCases: Array<{
+      name: string;
+      fieldName: string;
+      character: string;
+      count: number;
+      valid: boolean;
+    }>;
+  };
+  for (const test of fixture.nameCases)
+    expect(
+      SaveReportConfigContract.safeParse({
+        fields: [{ name: test.value.repeat(test.repeat ?? 1), type: 'string', inputKey: 'value1' }],
+      }).success,
+      test.name,
+    ).toBe(test.valid);
+  for (const test of fixture.sizeCases)
+    expect(
+      saveReportLiteralBudgetsValid(
+        { fields: [{ name: test.fieldName, type: 'string', inputKey: 'value1' }] },
+        { value1: { kind: 'LITERAL', value: test.character.repeat(test.count) } },
+      ),
+      test.name,
+    ).toBe(test.valid);
 });

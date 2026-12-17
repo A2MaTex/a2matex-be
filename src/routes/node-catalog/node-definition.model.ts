@@ -21,10 +21,13 @@ import {
   CALL_API_BINDING_KEYS_FROM,
   CALL_API_MAX_ARTIFACT_BYTES,
   CALL_API_MAX_RESPONSE_TEXT_BYTES,
+  SAVE_REPORT_TYPE,
+  SAVE_REPORT_MIN_RUNTIME_VERSION,
 } from './node-catalog.constant.ts';
 import { WorkflowBindingKind } from '../../shared/constants/workflow-validation.constant.ts';
 import { canonicalJson, isRuntimeVersionCompatible } from './node-catalog.util.ts';
 import { CALL_API_CONFIG_SCHEMA } from './call-api.model.ts';
+import { SAVE_REPORT_CONFIG_SCHEMA } from './save-report.model.ts';
 
 const NodeFieldSchema = z.record(z.string(), z.json());
 const TARGET_BINDING_FIELD_NAME_PATTERN = /^[a-z][a-zA-Z0-9_]*$/;
@@ -228,6 +231,14 @@ const CallApiDynamicInputs = z.strictObject({
   }),
 });
 
+const SaveReportDynamicInputs = z.strictObject({
+  reportValue: z.strictObject({
+    bindingKeyFrom: z.literal('config.fields[].inputKey'),
+    valueTypeFrom: z.literal('config.fields[].type'),
+    bindingKinds: SetVariableBindingKindsContract,
+  }),
+});
+
 export function validateCallApiDefinition(
   definition: {
     type: string;
@@ -358,6 +369,61 @@ export const NodeDefinitionContract = z
   })
   .strict()
   .superRefine((definition, ctx) => {
+    if (definition.type === SAVE_REPORT_TYPE) {
+      const empty = { type: 'object', properties: {}, required: [], additionalProperties: false };
+      const { dynamicInputs, ...staticInputs } = definition.inputSchema;
+      if (
+        canonicalJson(staticInputs) !== canonicalJson(empty) ||
+        !SaveReportDynamicInputs.safeParse(dynamicInputs).success
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: ['inputSchema'],
+          message: 'Save Report requires typed dynamic inputs',
+        });
+      if (canonicalJson(definition.configSchema) !== canonicalJson(SAVE_REPORT_CONFIG_SCHEMA))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['configSchema'],
+          message: 'Save Report requires its supported config metadata',
+        });
+      if (canonicalJson(definition.outputSchema) !== canonicalJson(empty))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['outputSchema'],
+          message: 'Save Report has no data outputs',
+        });
+      if (canonicalJson(definition.outputPorts) !== canonicalJson({ ports: ['success', 'error'] }))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['outputPorts'],
+          message: 'Save Report requires success and error ports',
+        });
+      if (
+        definition.category !== NodeCategory.FLOW ||
+        definition.runtimeHandler !== SAVE_REPORT_TYPE ||
+        !isRuntimeVersionCompatible(
+          definition.minimumRuntimeVersion,
+          SAVE_REPORT_MIN_RUNTIME_VERSION,
+        ) ||
+        definition.capabilities.length !== 0
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: ['runtimeHandler'],
+          message: 'Save Report requires its Flow handler, version and empty capabilities',
+        });
+      if (
+        definition.editorHints.targeting !== undefined ||
+        canonicalJson([...(definition.editorHints.bindingKinds ?? [])].sort()) !==
+          canonicalJson(Object.values(WorkflowBindingKind).sort())
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: ['editorHints'],
+          message: 'Save Report requires all scalar binding kinds',
+        });
+    }
     validateCallApiDefinition(definition, ctx);
     if (
       definition.type === CALL_API_TYPE &&

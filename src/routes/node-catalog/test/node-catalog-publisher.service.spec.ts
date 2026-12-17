@@ -23,7 +23,7 @@ describe('NodeCatalogPublisherService', () => {
     });
 
     const payload = syncCatalog.mock.calls[0][0];
-    expect(payload.definitions).toHaveLength(20);
+    expect(payload.definitions).toHaveLength(21);
     expect(payload.capabilities).toHaveLength(3);
     payload.definitions.forEach(({ contentHash }: { contentHash: string }) => {
       expect(contentHash).toMatch(/^[0-9a-f]{64}$/);

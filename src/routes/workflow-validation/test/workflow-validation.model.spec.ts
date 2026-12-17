@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { RuntimeIrNode } from '../../workflow-compiler/workflow-compiler.model.ts';
+import { RuntimeIr, RuntimeIrNode } from '../../workflow-compiler/workflow-compiler.model.ts';
 import {
   EditorGraph,
   ValidateEditorGraphInput,
@@ -219,5 +219,38 @@ describe('Workflow Validation contracts', () => {
         truncated: false,
       }).success,
     ).toBe(true);
+  });
+});
+
+describe('Save Report Runtime IR guards', () => {
+  const parity = fixture('save-report-parity.json') as {
+    runtimeIr: { minimumRuntimeVersion: string; nodes: Array<Record<string, unknown>> };
+    irCases: Array<{
+      name: string;
+      nodeOverride?: Record<string, unknown>;
+      removeInput?: string;
+      inputOverride?: Record<string, unknown>;
+      minimumRuntimeVersion?: string;
+      configExtra?: Record<string, unknown>;
+    }>;
+  };
+  it.each(parity.irCases)('rejects $name', (testCase) => {
+    const ir = structuredClone(parity.runtimeIr);
+    const report = ir.nodes.find(({ type }) => type === 'flow.save_report')!;
+    Object.assign(report, testCase.nodeOverride);
+    const inputs = report.inputs as Record<string, unknown>;
+    if (testCase.removeInput) delete inputs[testCase.removeInput];
+    if (testCase.inputOverride) Object.assign(inputs, testCase.inputOverride);
+    if (testCase.minimumRuntimeVersion) ir.minimumRuntimeVersion = testCase.minimumRuntimeVersion;
+    if (testCase.configExtra) Object.assign(report.config as object, testCase.configExtra);
+    expect(RuntimeIr.safeParse(ir).success).toBe(false);
+  });
+  it('rejects mismatched columns in hand-edited IR', () => {
+    const ir = structuredClone(parity.runtimeIr);
+    const report = structuredClone(ir.nodes.find(({ type }) => type === 'flow.save_report')!);
+    report.id = 'otherReport';
+    (report.config as { fields: Array<{ name: string }> }).fields[0].name = 'Other';
+    ir.nodes.push(report);
+    expect(RuntimeIr.safeParse(ir).success).toBe(false);
   });
 });
