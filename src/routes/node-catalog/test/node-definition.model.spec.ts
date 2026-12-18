@@ -83,11 +83,19 @@ describe('NodeDefinitionContract', () => {
     }
   });
 
-  it('validates all 21 predefined authoring nodes', () => {
+  it('validates all 19 predefined authoring nodes', () => {
     const result = NodeDefinitionCatalogContract.parse(BASIC_NODE_DEFINITIONS);
 
-    expect(result).toHaveLength(21);
-    expect(new Set(result.map(({ type }) => type)).size).toBe(21);
+    expect(result).toHaveLength(19);
+    expect(new Set(result.map(({ type }) => type)).size).toBe(19);
+    expect(
+      result
+        .filter(({ type }) => ['flow.set_variable', 'flow.save_report'].includes(type))
+        .map(({ category }) => category),
+    ).toEqual(['UTILITY', 'UTILITY']);
+    expect(result.some(({ type }) => ['flow.wait_variable', 'utility.log'].includes(type))).toBe(
+      false,
+    );
   });
 
   it('publishes the exact Read Text and combined Check Element contracts', () => {
@@ -778,6 +786,7 @@ describe('Save Report definition and scalar contracts', () => {
   it('publishes strict typed metadata and refuses corrupted system definitions', () => {
     expect(NodeDefinitionContract.parse(definition)).toMatchObject({
       runtimeHandler: SAVE_REPORT_TYPE,
+      category: 'UTILITY',
       minimumRuntimeVersion: '0.4.0',
       capabilities: [],
       inputSchema: { dynamicInputs: { reportValue: { valueTypeFrom: 'config.fields[].type' } } },
@@ -786,7 +795,8 @@ describe('Save Report definition and scalar contracts', () => {
     for (const override of [
       { runtimeHandler: 'flow.set_variable' },
       { minimumRuntimeVersion: '0.3.0' },
-      { category: 'UTILITY' },
+      { category: 'FLOW' },
+      { category: 'ANDROID' },
       { capabilities: ['android.device.control'] },
       { inputSchema: { ...definition.inputSchema, dynamicInputs: {} } },
       { inputSchema: { ...definition.inputSchema, required: ['value'] } },
