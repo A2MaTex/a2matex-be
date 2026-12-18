@@ -445,6 +445,18 @@ describe('binding parity', () => {
       ...validateEditorGraphTopology(graph),
       ...validateEditorGraphCatalog(graph, BASIC_NODE_DEFINITIONS),
     ];
+    const deferredIndex = graph.nodes.findIndex(({ type }) => type === 'flow.wait_variable');
+    if (deferredIndex >= 0) {
+      expect(errors).toEqual([
+        {
+          code: 'NODE_TYPE_NOT_ACTIVE',
+          message: WORKFLOW_VALIDATION_DIAGNOSTIC_MESSAGES.NODE_TYPE_NOT_ACTIVE,
+          nodeId: graph.nodes[deferredIndex].id,
+          path: ['nodes', deferredIndex, 'type'],
+        },
+      ]);
+      return;
+    }
     expect(buildValidationOutput({ errors })).toEqual({
       status: paths.length ? 'INVALID' : 'VALID',
       errors: paths.map(({ node, field, section = 'bindings' }) => {

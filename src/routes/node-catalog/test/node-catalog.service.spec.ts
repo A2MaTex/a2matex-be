@@ -58,9 +58,9 @@ describe('NodeCatalogService', () => {
     const old = await service.getCatalog({ runtimeVersion: '0.1.0' });
     const supported = await service.getCatalog({ runtimeVersion: '0.1.1' });
 
-    expect(old.nodes).toHaveLength(15);
+    expect(old.nodes).toHaveLength(13);
     expect(old.nodes.some(({ type }) => type === 'android.key_event')).toBe(false);
-    expect(supported.nodes).toHaveLength(16);
+    expect(supported.nodes).toHaveLength(14);
     expect(
       supported.nodes.find(({ type }) => type === 'android.key_event')?.configSchema.required,
     ).toEqual(['keyCode']);

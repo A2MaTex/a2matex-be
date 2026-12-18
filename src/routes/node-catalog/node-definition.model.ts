@@ -400,7 +400,7 @@ export const NodeDefinitionContract = z
           message: 'Save Report requires success and error ports',
         });
       if (
-        definition.category !== NodeCategory.FLOW ||
+        definition.category !== NodeCategory.UTILITY ||
         definition.runtimeHandler !== SAVE_REPORT_TYPE ||
         !isRuntimeVersionCompatible(
           definition.minimumRuntimeVersion,
@@ -411,7 +411,8 @@ export const NodeDefinitionContract = z
         ctx.addIssue({
           code: 'custom',
           path: ['runtimeHandler'],
-          message: 'Save Report requires its Flow handler, version and empty capabilities',
+          message:
+            'Save Report requires Utility category, its handler, version and empty capabilities',
         });
       if (
         definition.editorHints.targeting !== undefined ||
