@@ -13,11 +13,15 @@ import {
   CALL_API_MAX_RESPONSE_TEXT_BYTES,
   SAVE_REPORT_TYPE,
   SAVE_REPORT_MIN_RUNTIME_VERSION,
+  SET_VARIABLE_TYPE,
+  SET_VARIABLE_MIN_RUNTIME_VERSION,
+  SET_VARIABLE_BINDING_KEYS_FROM,
 } from '../node-catalog.constant.ts';
 import type { NodeDefinitionType } from '../node-definition.model.ts';
 import { WorkflowBindingKind } from '../../../shared/constants/workflow-validation.constant.ts';
 import { CALL_API_CONFIG_SCHEMA } from '../call-api.model.ts';
 import { SAVE_REPORT_CONFIG_SCHEMA } from '../save-report.model.ts';
+import { SET_VARIABLE_CONFIG_SCHEMA } from '../set-variable.model.ts';
 
 const EMPTY_OBJECT_SCHEMA: NodeDefinitionType['configSchema'] = {
   type: 'object',
@@ -184,21 +188,15 @@ export const FLOW_NODE_DEFINITIONS: NodeDefinitionType[] = [
     capabilities: [],
   },
   {
-    type: 'flow.set_variable',
+    type: SET_VARIABLE_TYPE,
     name: 'Set Variable',
-    description: 'Save a value under a name in the current device execution or run group.',
+    description:
+      'Assign, convert, calculate or build text in a device execution or run-group variable.',
     category: NodeCategory.UTILITY,
-    runtimeHandler: 'flow.set_variable',
-    minimumRuntimeVersion: '0.1.0',
+    runtimeHandler: SET_VARIABLE_TYPE,
+    minimumRuntimeVersion: SET_VARIABLE_MIN_RUNTIME_VERSION,
     defaultTimeoutMs: DEFAULT_FLOW_NODE_TIMEOUT_MS,
-    configSchema: {
-      ...EMPTY_OBJECT_SCHEMA,
-      properties: {
-        name: { type: 'string', pattern: '^[A-Za-z_][A-Za-z0-9_]{0,99}$' },
-        scope: { type: 'string', enum: ['FLOW', 'RUN_GROUP'], default: 'FLOW' },
-      },
-      required: ['name', 'scope'],
-    },
+    configSchema: SET_VARIABLE_CONFIG_SCHEMA,
     inputSchema: {
       ...EMPTY_OBJECT_SCHEMA,
       properties: {
@@ -206,7 +204,13 @@ export const FLOW_NODE_DEFINITIONS: NodeDefinitionType[] = [
           bindingKinds: ALL_BINDING_DEFINITIONS,
         },
       },
-      required: ['value'],
+      dynamicInputs: {
+        variableOperand: {
+          bindingKeysFrom: [...SET_VARIABLE_BINDING_KEYS_FROM],
+          bindingKinds: ALL_BINDING_DEFINITIONS,
+        },
+      },
+      required: [],
     },
     outputSchema: EMPTY_OBJECT_SCHEMA,
     outputPorts: { ports: [SUCCESS_PORT, ERROR_PORT] },

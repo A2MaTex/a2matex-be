@@ -23,11 +23,15 @@ import {
   CALL_API_MAX_RESPONSE_TEXT_BYTES,
   SAVE_REPORT_TYPE,
   SAVE_REPORT_MIN_RUNTIME_VERSION,
+  SET_VARIABLE_TYPE,
+  SET_VARIABLE_MIN_RUNTIME_VERSION,
+  SET_VARIABLE_BINDING_KEYS_FROM,
 } from './node-catalog.constant.ts';
 import { WorkflowBindingKind } from '../../shared/constants/workflow-validation.constant.ts';
 import { canonicalJson, isRuntimeVersionCompatible } from './node-catalog.util.ts';
 import { CALL_API_CONFIG_SCHEMA } from './call-api.model.ts';
 import { SAVE_REPORT_CONFIG_SCHEMA } from './save-report.model.ts';
+import { SET_VARIABLE_CONFIG_SCHEMA } from './set-variable.model.ts';
 
 const NodeFieldSchema = z.record(z.string(), z.json());
 const TARGET_BINDING_FIELD_NAME_PATTERN = /^[a-z][a-zA-Z0-9_]*$/;
@@ -221,6 +225,86 @@ export const SwitchDynamicInputsContract = z
       .strict(),
   })
   .strict();
+
+const SetVariableDynamicInputs = z.strictObject({
+  variableOperand: z.strictObject({
+    bindingKeysFrom: z
+      .array(z.string())
+      .refine((keys) => canonicalJson(keys) === canonicalJson(SET_VARIABLE_BINDING_KEYS_FROM)),
+    bindingKinds: SetVariableBindingKindsContract,
+  }),
+});
+
+export function validateSetVariableDefinition(
+  definition: {
+    type: string;
+    configSchema: z.infer<typeof NodeObjectSchema>;
+    inputSchema?: z.infer<typeof NodeInputObjectSchema>;
+    outputSchema?: z.infer<typeof NodeObjectSchema>;
+    outputPorts: z.infer<typeof NodeOutputPortsContract>;
+  },
+  ctx: z.RefinementCtx,
+) {
+  if (definition.type !== SET_VARIABLE_TYPE) return;
+  const input = definition.inputSchema;
+  const kinds = SetVariableBindingKindsContract.safeParse(input?.properties.value?.bindingKinds);
+  if (!input || !kinds.success) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['inputSchema', 'properties', 'value', 'bindingKinds'],
+      message: 'Set Variable must publish its scalar value binding kinds',
+    });
+    return;
+  }
+  // Frozen assignment-only definitions retain their original contract.
+  if (
+    !Object.hasOwn(definition.configSchema.properties, 'operation') &&
+    input.dynamicInputs === undefined
+  )
+    return;
+  if (canonicalJson(definition.configSchema) !== canonicalJson(SET_VARIABLE_CONFIG_SCHEMA))
+    ctx.addIssue({
+      code: 'custom',
+      path: ['configSchema'],
+      message: 'Set Variable requires its operation config metadata',
+    });
+  const expectedInput = {
+    type: 'object',
+    properties: { value: { bindingKinds: kinds.data } },
+    required: [],
+    additionalProperties: false,
+  };
+  const { dynamicInputs, ...staticInput } = input;
+  if (
+    canonicalJson(staticInput) !== canonicalJson(expectedInput) ||
+    !SetVariableDynamicInputs.safeParse(dynamicInputs).success
+  )
+    ctx.addIssue({
+      code: 'custom',
+      path: ['inputSchema'],
+      message: 'Set Variable requires its dynamic operand metadata',
+    });
+  if (
+    canonicalJson(definition.outputSchema) !==
+    canonicalJson({
+      type: 'object',
+      properties: {},
+      required: [],
+      additionalProperties: false,
+    })
+  )
+    ctx.addIssue({
+      code: 'custom',
+      path: ['outputSchema'],
+      message: 'Set Variable has no data outputs',
+    });
+  if (canonicalJson(definition.outputPorts) !== canonicalJson({ ports: ['success', 'error'] }))
+    ctx.addIssue({
+      code: 'custom',
+      path: ['outputPorts'],
+      message: 'Set Variable requires success and error ports',
+    });
+}
 
 const CallApiDynamicInputs = z.strictObject({
   requestValue: z.strictObject({
@@ -462,18 +546,25 @@ export const NodeDefinitionContract = z
         });
       }
     }
-    if (definition.type === 'flow.set_variable') {
-      const result = SetVariableBindingKindsContract.safeParse(
-        definition.inputSchema.properties.value?.bindingKinds,
-      );
-      if (!result.success) {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'Set Variable must publish its value binding kinds in inputSchema',
-          path: ['inputSchema', 'properties', 'value', 'bindingKinds'],
-        });
-      }
-    }
+    validateSetVariableDefinition(definition, ctx);
+    if (
+      definition.type === SET_VARIABLE_TYPE &&
+      Object.hasOwn(definition.configSchema.properties, 'operation') &&
+      (definition.category !== NodeCategory.UTILITY ||
+        definition.runtimeHandler !== SET_VARIABLE_TYPE ||
+        !isRuntimeVersionCompatible(
+          definition.minimumRuntimeVersion,
+          SET_VARIABLE_MIN_RUNTIME_VERSION,
+        ) ||
+        definition.capabilities.length !== 0 ||
+        canonicalJson(definition.editorHints) !== '{}')
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['runtimeHandler'],
+        message:
+          'Set Variable requires Utility category, its handler, supported version and empty capabilities/hints',
+      });
 
     if (definition.type === 'flow.switch') {
       const valueBindingKinds = SetVariableBindingKindsContract.safeParse(

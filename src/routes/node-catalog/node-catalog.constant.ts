@@ -62,6 +62,23 @@ export const NODE_FIELD_NAME_MAX_LENGTH = 100;
 export const NODE_CAPABILITY_CODE_MAX_LENGTH = 255;
 
 export const DEFAULT_FLOW_NODE_TIMEOUT_MS = 1_000;
+export const SET_VARIABLE_TYPE = 'flow.set_variable';
+export const SET_VARIABLE_MIN_RUNTIME_VERSION = '0.5.0';
+export const SET_VARIABLE_OPERATIONS = ['ASSIGN', 'CONVERT', 'CALCULATE', 'BUILD_TEXT'] as const;
+export const SET_VARIABLE_OPERATORS = [
+  'ADD',
+  'SUBTRACT',
+  'MULTIPLY',
+  'DIVIDE',
+  'REMAINDER',
+] as const;
+export const SET_VARIABLE_SCALAR_TYPES = ['string', 'number', 'boolean'] as const;
+export const SET_VARIABLE_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
+export const SET_VARIABLE_BINDING_KEYS_FROM = [
+  'config.initialInputKey',
+  'config.steps[].inputKey',
+  'config.parts[].inputKey',
+] as const;
 export const SAVE_REPORT_TYPE = 'flow.save_report';
 export const SAVE_REPORT_MIN_RUNTIME_VERSION = '0.4.0';
 export const SAVE_REPORT_MAX_BYTES = 64 * 1024;

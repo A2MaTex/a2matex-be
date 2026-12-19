@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
+import {
+  SET_VARIABLE_TYPE,
+  SET_VARIABLE_MIN_RUNTIME_VERSION,
+} from '../node-catalog/node-catalog.constant.ts';
 import { NodeDefinitionCatalogContract } from '../node-catalog/node-definition.model.ts';
 import { ProjectNotFoundException } from '../project/project.error.ts';
 import {
@@ -269,11 +273,17 @@ export class WorkflowCompilerService {
       definitions.map(({ type, minimumRuntimeVersion }) => [type, minimumRuntimeVersion]),
     );
     return graph.nodes.reduce(
-      (highest, { type, bindings, postDelayMs, messages }) => {
+      (highest, { type, config, bindings, postDelayMs, messages }) => {
         const candidate = versions.get(type);
         if (!candidate)
           throw new Error('Validated workflow references an unavailable node version');
         let required = candidate;
+        if (
+          type === SET_VARIABLE_TYPE &&
+          Object.hasOwn(config, 'operation') &&
+          this.compareVersions(required, SET_VARIABLE_MIN_RUNTIME_VERSION) < 0
+        )
+          required = SET_VARIABLE_MIN_RUNTIME_VERSION;
         if (
           (postDelayMs ?? 0) > 0 &&
           this.compareVersions(required, RUNTIME_IR_POST_DELAY_MINIMUM_VERSION) < 0

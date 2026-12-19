@@ -9,7 +9,11 @@ import {
 import { KeyService } from '../../../shared/services/key.service.ts';
 import { PRODUCT_RELEASE_ENCRYPTION_ALGORITHM } from '../../../shared/constants/product-release.constant.ts';
 import { sha256, toCanonicalBytes } from '../utils/package-crypto.util.ts';
-import { CALL_API_TYPE, SAVE_REPORT_TYPE } from '../../node-catalog/node-catalog.constant.ts';
+import {
+  CALL_API_TYPE,
+  SAVE_REPORT_TYPE,
+  SET_VARIABLE_TYPE,
+} from '../../node-catalog/node-catalog.constant.ts';
 import { RuntimeIr } from '../../workflow-compiler/workflow-compiler.model.ts';
 import { isRuntimeVersionCompatible } from '../../node-catalog/node-catalog.util.ts';
 
@@ -183,9 +187,19 @@ export class ProductReleasePackageService {
           'type' in node &&
           node.type === SAVE_REPORT_TYPE,
       );
+    const hasVariable =
+      Array.isArray(nodes) &&
+      nodes.some(
+        (node) =>
+          node !== null &&
+          typeof node === 'object' &&
+          'type' in node &&
+          node.type === SET_VARIABLE_TYPE,
+      );
     if (
       hasCall ||
       hasReport ||
+      hasVariable ||
       input.runtimeIr.requiredCapabilities.includes(CALL_API_TYPE) ||
       input.runtimeIr.networkRequirements !== undefined
     ) {
@@ -195,9 +209,11 @@ export class ProductReleasePackageService {
         !isRuntimeVersionCompatible(input.minimumRuntimeVersion, parsed.data.minimumRuntimeVersion)
       )
         throw new Error(
-          hasReport && !hasCall
-            ? 'Invalid report-enabled Runtime IR metadata'
-            : 'Invalid network-enabled Runtime IR metadata',
+          hasVariable && !hasReport && !hasCall
+            ? 'Invalid Set Variable Runtime IR metadata'
+            : hasReport && !hasCall
+              ? 'Invalid report-enabled Runtime IR metadata'
+              : 'Invalid network-enabled Runtime IR metadata',
         );
     }
   }

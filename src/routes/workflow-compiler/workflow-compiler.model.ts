@@ -13,6 +13,8 @@ import {
   STRICT_SEMANTIC_VERSION_PATTERN,
   SAVE_REPORT_TYPE,
   SAVE_REPORT_MIN_RUNTIME_VERSION,
+  SET_VARIABLE_TYPE,
+  SET_VARIABLE_MIN_RUNTIME_VERSION,
 } from '../node-catalog/node-catalog.constant.ts';
 import {
   EDITOR_GRAPH_IDENTIFIER_MAX_LENGTH,
@@ -49,6 +51,11 @@ import {
   saveReportLiteralBudgetsValid,
   isSaveReportValueValid,
 } from '../node-catalog/save-report.model.ts';
+import {
+  SetVariableConfigContract,
+  setVariableInputs,
+  isSetVariableValueValid,
+} from '../node-catalog/set-variable.model.ts';
 
 const RuntimeIdentifier = z.string().trim().min(1).max(EDITOR_GRAPH_IDENTIFIER_MAX_LENGTH);
 const RuntimeFieldName = z.string().regex(/^[a-z][a-zA-Z0-9]{0,99}$/);
@@ -184,6 +191,34 @@ export const RuntimeIrNode = parseCallApiJson(
     })
     .strict()
     .superRefine((node, ctx) => {
+      if (node.type === SET_VARIABLE_TYPE) {
+        const config = SetVariableConfigContract.safeParse(node.config);
+        if (node.runtimeHandler !== SET_VARIABLE_TYPE || !config.success) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['config'],
+            message: 'Invalid Set Variable Runtime contract',
+          });
+          return;
+        }
+        const inputs = setVariableInputs(config.data);
+        if (
+          Object.keys(node.inputs).length !== inputs.required.length ||
+          !inputs.required.every((key) => {
+            const input = Object.hasOwn(node.inputs, key) ? node.inputs[key] : undefined;
+            return (
+              input &&
+              (input.source !== WorkflowBindingKind.LITERAL ||
+                isSetVariableValueValid(input.value, inputs.properties[key].type))
+            );
+          })
+        )
+          ctx.addIssue({
+            code: 'custom',
+            path: ['inputs'],
+            message: 'Set Variable inputs must match its operation and value types',
+          });
+      }
       if (node.type === SAVE_REPORT_TYPE) {
         const config = SaveReportConfigContract.safeParse(node.config);
         if (node.runtimeHandler !== SAVE_REPORT_TYPE || !config.success) {
@@ -258,6 +293,17 @@ export const RuntimeIr = z
   })
   .strict()
   .superRefine((document, ctx) => {
+    if (
+      document.nodes.some(
+        (node) => node.type === SET_VARIABLE_TYPE && Object.hasOwn(node.config, 'operation'),
+      ) &&
+      !isRuntimeVersionCompatible(document.minimumRuntimeVersion, SET_VARIABLE_MIN_RUNTIME_VERSION)
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['minimumRuntimeVersion'],
+        message: 'Set Variable operations require Runtime 0.5.0 or later',
+      });
     let reportColumns: string | undefined;
     document.nodes.forEach((node, index) => {
       if (node.type !== SAVE_REPORT_TYPE) return;

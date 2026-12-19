@@ -1,5 +1,11 @@
 import { z } from 'zod';
 import {
+  SetVariableConfigContract,
+  setVariableInputs,
+  isSetVariableValueValid,
+  setVariableAcceptsType,
+} from '../set-variable.model.ts';
+import {
   SaveReportConfigContract,
   isSaveReportValueValid,
   saveReportInputs,
@@ -64,6 +70,95 @@ const readFixture = (name: string) =>
   );
 
 describe('NodeDefinitionContract', () => {
+  it('validates operation shapes, stable keys and the existing operand budget', () => {
+    const base = { name: 'count', scope: 'RUN_GROUP' };
+    expect(SetVariableConfigContract.parse(base)).toEqual(base);
+    const calc = {
+      ...base,
+      operation: 'CALCULATE',
+      initialInputKey: 'initial',
+      steps: [{ operator: 'ADD', inputKey: 'operand1' }],
+    };
+    expect(setVariableInputs(SetVariableConfigContract.parse(calc))).toMatchObject({
+      required: ['initial', 'operand1'],
+      properties: { initial: { type: 'number' }, operand1: { type: 'number' } },
+    });
+    for (const config of [
+      { ...base, operation: 'CONVERT', targetType: 'object' },
+      { ...base, operation: 'ASSIGN', parts: [] },
+      { ...calc, steps: [] },
+      { ...calc, steps: [{ operator: 'ADD', inputKey: 'initial' }] },
+      { ...calc, steps: [{ operator: 'SCRIPT', inputKey: 'operand1' }] },
+      { ...calc, steps: [{ operator: 'ADD', inputKey: 'operand1', extra: true }] },
+      { ...base, operation: 'BUILD_TEXT', parts: [{ inputKey: 'a' }, { inputKey: 'a' }] },
+    ])
+      expect(SetVariableConfigContract.safeParse(config).success).toBe(false);
+    for (const [operation, count] of [
+      ['CALCULATE', 99],
+      ['BUILD_TEXT', 100],
+    ] as const) {
+      const config =
+        operation === 'CALCULATE'
+          ? {
+              ...calc,
+              steps: Array.from({ length: count }, (_, i) => ({
+                operator: 'ADD',
+                inputKey: `operand${i}`,
+              })),
+            }
+          : {
+              ...base,
+              operation,
+              parts: Array.from({ length: count }, (_, i) => ({ inputKey: `part${i}` })),
+            };
+      expect(SetVariableConfigContract.safeParse(config).success).toBe(true);
+      const overflow = structuredClone(config);
+      if ('steps' in overflow) overflow.steps.push({ operator: 'ADD', inputKey: 'overflow' });
+      else overflow.parts.push({ inputKey: 'overflow' });
+      expect(SetVariableConfigContract.safeParse(overflow).success).toBe(false);
+    }
+    expect(setVariableAcceptsType('number', 'integer')).toBe(true);
+    for (const value of ['12', false, null, {}, [], Infinity, NaN])
+      expect(isSetVariableValueValid(value, 'number')).toBe(false);
+    for (const value of ['Tiếng Việt 😀', '', false, 0, 1e20])
+      expect(isSetVariableValueValid(value, undefined)).toBe(true);
+    expect(isSetVariableValueValid('\ud800', undefined)).toBe(false);
+  });
+
+  it('checks Set Variable metadata in full definitions and validation projections', () => {
+    const definition = BASIC_NODE_DEFINITIONS.find(({ type }) => type === 'flow.set_variable')!;
+    expect(NodeDefinitionContract.safeParse(definition).success).toBe(true);
+    const project = ({
+      type,
+      configSchema,
+      inputSchema,
+      outputSchema,
+      outputPorts,
+      editorHints,
+    }: typeof definition) => ({
+      type,
+      configSchema,
+      inputSchema,
+      outputSchema,
+      outputPorts,
+      editorHints,
+    });
+    const mutations = [
+      { inputSchema: { ...definition.inputSchema, required: ['value'] } },
+      { inputSchema: { ...definition.inputSchema, dynamicInputs: {} } },
+      { configSchema: { ...definition.configSchema, required: ['name'] } },
+      { outputPorts: { ports: ['success'] } },
+    ];
+    for (const mutation of mutations) {
+      const invalid = { ...structuredClone(definition), ...mutation } as typeof definition;
+      expect(NodeDefinitionContract.safeParse(invalid).success).toBe(false);
+      expect(WorkflowNodeDefinition.safeParse(project(invalid)).success).toBe(false);
+    }
+    expect(
+      NodeDefinitionContract.safeParse({ ...definition, minimumRuntimeVersion: '0.4.0' }).success,
+    ).toBe(false);
+  });
+
   it('accepts the representative valid JSON fixture', () => {
     expect(NodeDefinitionContract.safeParse(readFixture('valid-flow-start.json')).success).toBe(
       true,
@@ -248,7 +343,18 @@ describe('NodeDefinitionContract', () => {
       FLOW_VARIABLE: { fields: ['name'] },
       GLOBAL_VARIABLE: { fields: ['name'] },
     });
-    expect(definition?.inputSchema.required).toEqual(['value']);
+    expect(definition?.inputSchema.required).toEqual([]);
+    expect(definition?.minimumRuntimeVersion).toBe('0.5.0');
+    expect(definition?.inputSchema.dynamicInputs).toEqual({
+      variableOperand: {
+        bindingKeysFrom: [
+          'config.initialInputKey',
+          'config.steps[].inputKey',
+          'config.parts[].inputKey',
+        ],
+        bindingKinds: definition?.inputSchema.properties.value?.bindingKinds,
+      },
+    });
     expect(definition?.editorHints).toEqual({});
   });
 

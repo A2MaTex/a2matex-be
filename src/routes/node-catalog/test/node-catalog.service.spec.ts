@@ -58,9 +58,9 @@ describe('NodeCatalogService', () => {
     const old = await service.getCatalog({ runtimeVersion: '0.1.0' });
     const supported = await service.getCatalog({ runtimeVersion: '0.1.1' });
 
-    expect(old.nodes).toHaveLength(13);
+    expect(old.nodes).toHaveLength(12);
     expect(old.nodes.some(({ type }) => type === 'android.key_event')).toBe(false);
-    expect(supported.nodes).toHaveLength(14);
+    expect(supported.nodes).toHaveLength(13);
     expect(
       supported.nodes.find(({ type }) => type === 'android.key_event')?.configSchema.required,
     ).toEqual(['keyCode']);
@@ -166,6 +166,41 @@ describe('Save Report catalog compatibility', () => {
     );
     expect((await service.getCatalog({ runtimeVersion: '0.4.0' })).catalogHash).not.toBe(
       current.catalogHash,
+    );
+  });
+});
+
+describe('Set Variable operation catalog compatibility', () => {
+  it('publishes operation metadata from 0.5.0 without changing the older filtered hash', async () => {
+    const definitions = BASIC_NODE_DEFINITIONS.map((node) =>
+      storedDefinition(node.type, node.minimumRuntimeVersion),
+    );
+    const getActiveCatalog = vi.fn().mockResolvedValue(definitions);
+    const service = new NodeCatalogService({ getActiveCatalog } as unknown as NodeCatalogRepo);
+    const old = await service.getCatalog({ runtimeVersion: '0.4.0' });
+    const current = await service.getCatalog({ runtimeVersion: '0.5.0' });
+    expect(old.nodes.some(({ type }) => type === 'flow.set_variable')).toBe(false);
+    expect(current.nodes.find(({ type }) => type === 'flow.set_variable')).toMatchObject({
+      minimumRuntimeVersion: '0.5.0',
+      inputSchema: {
+        required: [],
+        dynamicInputs: {
+          variableOperand: {
+            bindingKeysFrom: [
+              'config.initialInputKey',
+              'config.steps[].inputKey',
+              'config.parts[].inputKey',
+            ],
+          },
+        },
+      },
+    });
+    expect(current.catalogHash).not.toBe(old.catalogHash);
+    getActiveCatalog.mockResolvedValue(
+      definitions.filter(({ type }) => type !== 'flow.set_variable'),
+    );
+    expect((await service.getCatalog({ runtimeVersion: '0.4.0' })).catalogHash).toBe(
+      old.catalogHash,
     );
   });
 });
