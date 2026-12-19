@@ -449,3 +449,60 @@ describe('Save Report frozen compilation', () => {
     ).not.toBe(hash);
   });
 });
+
+describe('Set Variable frozen compilation', () => {
+  it('preserves every operation and assignment-only snapshots without active-catalog reinterpretation', () => {
+    const parity = JSON.parse(
+      readFileSync(
+        new URL(
+          '../../workflow-validation/test/fixtures/set-variable-operations-parity.json',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    );
+    const compiler = new WorkflowCompilerService({} as never);
+    for (const fixture of parity.cases.filter((item: { valid: boolean }) => item.valid)) {
+      const graph = structuredClone(parity.editorGraph);
+      graph.nodes = graph.nodes.map((node: { id: string }) => ({
+        ...node,
+        ...fixture.nodeOverrides?.[node.id],
+      }));
+      const definitions = BASIC_NODE_DEFINITIONS.filter(({ type }) =>
+        extractWorkflowNodeTypes(graph).includes(type),
+      ).map(({ capabilities, ...fields }) => ({
+        ...structuredClone(fields),
+        ...structuredClone(fixture.definitionOverrides?.[fields.type] ?? {}),
+        contentHash: 'b'.repeat(64),
+        NodeDefinitionCapability: capabilities.map((code) => ({ Capability: { code } })),
+      }));
+      const source = prepareWorkflowRevisionSourceSnapshot({
+        draft: draft({ editorGraph: graph, inputSchema: parity.inputSchema }),
+        definitions,
+      });
+      const manifest = source.nodeDefinitionManifest.definitions as unknown as Array<
+        Record<string, unknown> & { capabilityCodes: string[] }
+      >;
+      const frozen = manifest.map(({ contentHash: _contentHash, capabilityCodes, ...fields }) => ({
+        ...fields,
+        capabilities: capabilityCodes,
+      }));
+      definitions.find((d) => d.type === 'flow.set_variable')!.description =
+        'Changed after freezing';
+      const compiled = compiler.compileWorkflow(source.editorGraph, source.inputSchema, frozen);
+      expect(compiled.success, fixture.name).toBe(true);
+      if (!compiled.success) continue;
+      expect(compiled.runtimeIr.minimumRuntimeVersion).toBe(fixture.expectedMinimumRuntimeVersion);
+      expect(compiled.runtimeIr.nodes.filter(({ type }) => type === 'flow.set_variable')).toEqual(
+        fixture.expectedVariableNodes,
+      );
+      expect(
+        finalizeWorkflowRevisionContentHash({
+          source,
+          runtimeIr: compiled.runtimeIr as unknown as Prisma.JsonObject,
+        }),
+      ).toHaveLength(64);
+      expect(source.capabilityManifest).toEqual({ schemaVersion: 1, capabilities: [] });
+    }
+  });
+});

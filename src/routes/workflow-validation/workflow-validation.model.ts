@@ -13,6 +13,7 @@ import {
   NodeObjectSchema,
   validateFindItemDefinition,
   validateCallApiDefinition,
+  validateSetVariableDefinition,
 } from '../node-catalog/node-definition.model.ts';
 import {
   EDITOR_GRAPH_IDENTIFIER_MAX_LENGTH,
@@ -190,6 +191,7 @@ export const WorkflowNodeDefinition = z
   })
   .strict()
   .superRefine(validateFindItemDefinition)
+  .superRefine(validateSetVariableDefinition)
   .superRefine(validateCallApiDefinition);
 
 const WorkflowValidationDiagnosticPathSegment = z.union([

@@ -14,6 +14,11 @@ import { AndroidKeyCode } from '../../node-catalog/node-catalog.constant.ts';
 import type { WorkflowCompilerRepo } from '../../workflow-compiler/workflow-compiler.repo.ts';
 import { WorkflowCompilerService } from '../../workflow-compiler/workflow-compiler.service.ts';
 import type { RuntimeIrType } from '../../workflow-compiler/workflow-compiler.model.ts';
+import type { NodeDefinitionType } from '../../node-catalog/node-definition.model.ts';
+import {
+  SetVariableConfigContract,
+  setVariableInputs,
+} from '../../node-catalog/set-variable.model.ts';
 import {
   EDITOR_GRAPH_MAX_DIAGNOSTICS,
   EDITOR_GRAPH_MAX_EDGES,
@@ -36,6 +41,149 @@ import { RuntimeIr } from '../../workflow-compiler/workflow-compiler.model.ts';
 vi.mock('../../workflow-compiler/workflow-compiler.repo.ts', () => ({
   WorkflowCompilerRepo: class WorkflowCompilerRepo {},
 }));
+
+const variableParity = JSON.parse(
+  fs.readFileSync(
+    new URL('./fixtures/set-variable-operations-parity.json', import.meta.url),
+    'utf8',
+  ),
+) as {
+  editorGraph: EditorGraphType;
+  inputSchema: unknown;
+  runtimeIr: RuntimeIrType;
+  resolvedCases: Array<{
+    name: string;
+    config: unknown;
+    inputs: Record<string, string | number | boolean>;
+    expectedValue?: unknown;
+    expectedError?: string;
+  }>;
+  cases: Array<{
+    name: string;
+    valid: boolean;
+    nodeOverrides?: Record<string, Partial<EditorGraphType['nodes'][number]>>;
+    definitionOverrides?: Record<string, Partial<NodeDefinitionType>>;
+    validation: {
+      status: string;
+      errors: Array<{ code: string; nodeId: string; path: Array<string | number> }>;
+    };
+    expectedVariableNodes?: RuntimeIrType['nodes'];
+    expectedInputs?: Record<string, { keys: string[]; type: 'number' | 'scalar' }>;
+    expectedMinimumRuntimeVersion?: string;
+  }>;
+};
+
+describe('Set Variable operation acceptance', () => {
+  const compiler = new WorkflowCompilerService({} as WorkflowCompilerRepo);
+  it.each(variableParity.cases)('$name', (fixture) => {
+    const graph = structuredClone(variableParity.editorGraph);
+    graph.nodes = graph.nodes.map((node) => ({
+      ...node,
+      ...structuredClone(fixture.nodeOverrides?.[node.id] ?? {}),
+    }));
+    const definitions = structuredClone(BASIC_NODE_DEFINITIONS).map((definition) => ({
+      ...definition,
+      ...structuredClone(fixture.definitionOverrides?.[definition.type] ?? {}),
+    }));
+    const before = structuredClone({ graph, definitions });
+    const result = compiler.compileWorkflow(graph, variableParity.inputSchema, definitions);
+    expect({ graph, definitions }).toEqual(before);
+    expect(result.success).toBe(fixture.valid);
+    expect(result.validation.status).toBe(fixture.validation.status);
+    expect(
+      result.validation.errors.map(({ code, nodeId, path }) => ({ code, nodeId, path })),
+    ).toEqual(fixture.validation.errors);
+    if (!result.success) return;
+    expect(result.runtimeIr.minimumRuntimeVersion).toBe(fixture.expectedMinimumRuntimeVersion);
+    expect(result.runtimeIr.nodes.filter(({ type }) => type === 'flow.set_variable')).toEqual(
+      fixture.expectedVariableNodes,
+    );
+    for (const [id, expected] of Object.entries(fixture.expectedInputs!)) {
+      const config = SetVariableConfigContract.parse(
+        graph.nodes.find((node) => node.id === id)!.config,
+      );
+      const inputs = setVariableInputs(config);
+      expect(inputs.required).toEqual(expected.keys);
+      expect(
+        Object.values(inputs.properties).every(
+          (field) => (field.type ?? 'scalar') === expected.type,
+        ),
+      ).toBe(true);
+    }
+    const validated = compiler.validateWorkflow(graph, variableParity.inputSchema, definitions);
+    expect(validated.success).toBe(true);
+    if (validated.success) expect(compiler.compileValidatedWorkflow(validated)).toEqual(result);
+    const lowered = structuredClone(result.runtimeIr);
+    lowered.minimumRuntimeVersion = '0.4.0';
+    const hasOperation = graph.nodes.some((node) => Object.hasOwn(node.config, 'operation'));
+    expect(RuntimeIr.safeParse(lowered).success).toBe(!hasOperation);
+  });
+
+  it('checks independent IR literals/keys and the portable resolved vector schema', () => {
+    expect(
+      compiler.compileWorkflow(
+        variableParity.editorGraph,
+        variableParity.inputSchema,
+        BASIC_NODE_DEFINITIONS,
+      ),
+    ).toMatchObject({ success: true, runtimeIr: variableParity.runtimeIr });
+    for (const change of [
+      (node: RuntimeIrType['nodes'][number]) => {
+        node.inputs.discount = { source: 'LITERAL', value: '5' };
+      },
+      (node: RuntimeIrType['nodes'][number]) => {
+        node.inputs.extra = { source: 'LITERAL', value: 1 };
+      },
+      (node: RuntimeIrType['nodes'][number]) => {
+        delete node.inputs.initial;
+      },
+      (node: RuntimeIrType['nodes'][number]) => {
+        node.runtimeHandler = 'flow.delay';
+      },
+    ]) {
+      const invalid = structuredClone(variableParity.runtimeIr);
+      change(invalid.nodes.find(({ id }) => id === 'set')!);
+      expect(RuntimeIr.safeParse(invalid).success).toBe(false);
+    }
+    for (const vector of variableParity.resolvedCases) {
+      const config = SetVariableConfigContract.parse(vector.config);
+      expect(Object.keys(vector.inputs).sort()).toEqual(setVariableInputs(config).required.sort());
+      expect(
+        Object.hasOwn(vector, 'expectedValue') !== Object.hasOwn(vector, 'expectedError'),
+      ).toBe(true);
+    }
+  });
+
+  it('uses the real draft compiler with one definition read and no operand lookups', async () => {
+    const getProjectDraft = vi.fn().mockResolvedValue({
+      version: 12,
+      editorGraph: variableParity.editorGraph,
+      inputSchema: variableParity.inputSchema,
+    });
+    const getActiveNodeDefinitions = vi.fn().mockResolvedValue(
+      BASIC_NODE_DEFINITIONS.map(({ capabilities, ...definition }) => ({
+        ...definition,
+        NodeDefinitionCapability: capabilities.map((code) => ({ Capability: { code } })),
+      })),
+    );
+    const result = await new WorkflowCompilerService({
+      getProjectDraft,
+      getActiveNodeDefinitions,
+    } as unknown as WorkflowCompilerRepo).compileProjectDraft('variable-project');
+    expect(result).toMatchObject({
+      success: true,
+      sourceDraftVersion: 12,
+      runtimeIr: variableParity.runtimeIr,
+    });
+    expect(getProjectDraft).toHaveBeenCalledExactlyOnceWith('variable-project');
+    expect(getActiveNodeDefinitions).toHaveBeenCalledExactlyOnceWith([
+      'flow.start',
+      'flow.delay',
+      'flow.set_variable',
+      'flow.end',
+    ]);
+  });
+});
 
 const loopParity = JSON.parse(
   fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'loop-parity.json'), 'utf8'),

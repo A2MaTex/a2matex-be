@@ -19,6 +19,7 @@ import {
   SwitchOperator,
   CALL_API_TYPE,
   SAVE_REPORT_TYPE,
+  SET_VARIABLE_TYPE,
 } from '../../node-catalog/node-catalog.constant.ts';
 import { isFindItemInputValid } from '../../node-catalog/find-item.model.ts';
 import {
@@ -34,6 +35,12 @@ import {
   saveReportAcceptsType,
   isSaveReportValueValid,
 } from '../../node-catalog/save-report.model.ts';
+import {
+  SetVariableConfigContract,
+  setVariableInputs,
+  setVariableAcceptsType,
+  isSetVariableValueValid,
+} from '../../node-catalog/set-variable.model.ts';
 
 type InputSchema = NonNullable<WorkflowNodeDefinitionType['inputSchema']>;
 type WorkflowBindingKindValue = (typeof WorkflowBindingKind)[keyof typeof WorkflowBindingKind];
@@ -92,6 +99,9 @@ export function validateNodeBindings(
     const isFind = node.type === ANDROID_FIND_ITEM_TYPE;
     const isCall = node.type === CALL_API_TYPE;
     const isReport = node.type === SAVE_REPORT_TYPE;
+    const isSet = node.type === SET_VARIABLE_TYPE;
+    const variableConfig = isSet ? SetVariableConfigContract.safeParse(node.config) : undefined;
+    if (variableConfig && !variableConfig.success) return;
     const reportConfig = isReport ? SaveReportConfigContract.safeParse(node.config) : undefined;
     if (reportConfig && !reportConfig.success) return;
     const requestConfig = isCall ? CallApiConfigContract.safeParse(node.config) : undefined;
@@ -108,8 +118,9 @@ export function validateNodeBindings(
         }
       : reportConfig?.success
         ? saveReportInputs(reportConfig.data)
-        : (mode?.bindingSchema ?? definition.inputSchema);
-    const isSet = node.type === 'flow.set_variable';
+        : variableConfig?.success
+          ? setVariableInputs(variableConfig.data)
+          : (mode?.bindingSchema ?? definition.inputSchema);
     const isWait = node.type === 'flow.wait_variable';
     const isSwitch = node.type === SWITCH_TYPE;
     const rules = isSwitch ? switchRules(node) : undefined;
@@ -135,8 +146,7 @@ export function validateNodeBindings(
         path: ['nodes', index, 'bindings', field],
       });
     };
-    if (isSet && !Object.hasOwn(node.bindings, 'value')) report('value');
-    if (!isSet && !isWait && !isSwitch && !targeting) {
+    if (!isWait && !isSwitch && !targeting) {
       for (const field of inputSchema?.required ?? []) {
         if (!Object.hasOwn(node.bindings, field)) report(field);
       }
@@ -165,7 +175,7 @@ export function validateNodeBindings(
       )
         continue;
       const allowedBindingKinds = isSet
-        ? declaredBindingKinds(input)
+        ? declaredBindingKinds(definition.inputSchema?.properties.value)
         : isSwitch
           ? field === 'value'
             ? declaredBindingKinds(input)
@@ -178,7 +188,7 @@ export function validateNodeBindings(
       if (
         !parsed.success ||
         (parsed.success && !allowedBindingKinds?.includes(parsed.data.kind)) ||
-        (isSwitch ? !switchFields.has(field) : isSet ? field !== 'value' : !input)
+        (isSwitch ? !switchFields.has(field) : !input)
       ) {
         report(field);
         continue;
@@ -198,6 +208,7 @@ export function validateNodeBindings(
         if (isCall && !isCallApiValueValid(parsed.data.value, requestInputs!.get(field)!.location))
           report(field);
         if (isReport && !isSaveReportValueValid(parsed.data.value, input?.type)) report(field);
+        if (isSet && !isSetVariableValueValid(parsed.data.value, input?.type)) report(field);
         if (isSwitch) {
           types.set(field, typeof parsed.data.value);
         }
@@ -214,7 +225,9 @@ export function validateNodeBindings(
             ? !callApiAcceptsType(requestInputs!.get(field)!.location, workflowInput.type)
             : isReport
               ? !saveReportAcceptsType(input?.type, workflowInput.type)
-              : !isSet && !isSwitch && input?.type !== workflowInput.type) ||
+              : isSet
+                ? !setVariableAcceptsType(input?.type, workflowInput.type)
+                : !isSet && !isSwitch && input?.type !== workflowInput.type) ||
           (requiredDestination && !requiredInput)
         ) {
           report(field);
@@ -238,7 +251,9 @@ export function validateNodeBindings(
           ? !callApiAcceptsType(requestInputs!.get(field)!.location, outputType)
           : isReport
             ? !saveReportAcceptsType(input?.type, outputType)
-            : !isSet && !isSwitch && input?.type !== outputType) ||
+            : isSet
+              ? !setVariableAcceptsType(input?.type, outputType)
+              : !isSet && !isSwitch && input?.type !== outputType) ||
         nodeId === node.id ||
         reachableWithoutSuccess(nodeId).has(node.id)
       ) {

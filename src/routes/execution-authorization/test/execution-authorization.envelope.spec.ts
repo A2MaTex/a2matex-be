@@ -422,6 +422,64 @@ function packageEntries(bytes: Buffer): Map<string, Buffer> {
   return result;
 }
 
+it('round-trips Set Variable config and sources through the real ZIP and enforces its version floor', async () => {
+  const parity = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../workflow-validation/test/fixtures/set-variable-operations-parity.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
+  const keys = new KeyService();
+  keys.onModuleInit();
+  const service = new ProductReleasePackageService(keys);
+  const input = {
+    productId: '11111111-1111-4111-8111-111111111111',
+    releaseId: '22222222-2222-4222-8222-222222222222',
+    version: '1.0.0',
+    minimumLauncherVersion: '0.1.0',
+    minimumRuntimeVersion: '0.5.0',
+    runtimeIr: parity.runtimeIr,
+    inputSchema: parity.inputSchema,
+  };
+  const result = await service.buildPackage(input);
+  const entries = packageEntries(result.packageBuffer);
+  const manifest = JSON.parse(entries.get('manifest.json')!.toString('utf8'));
+  expect(manifest.minimumRuntimeVersion).toBe('0.5.0');
+  const restored = await keys.withKey(
+    input.releaseId,
+    result.wrappedKey,
+    result.contentKeyNonce,
+    async (key) =>
+      JSON.parse(
+        keys
+          .decrypt(
+            {
+              ciphertext: entries.get(manifest.workflow.path)!,
+              nonce: Buffer.from(manifest.workflow.encryption.nonce, 'base64'),
+            },
+            key,
+          )
+          .toString('utf8'),
+      ),
+  );
+  expect(restored).toEqual(parity.runtimeIr);
+  expect(result.packageBuffer.includes(Buffer.from('flow.set_variable'))).toBe(false);
+  await expect(service.buildPackage({ ...input, minimumRuntimeVersion: '0.4.0' })).rejects.toThrow(
+    'Invalid Set Variable Runtime IR metadata',
+  );
+  const malformed = structuredClone(parity.runtimeIr);
+  malformed.nodes.find((node: { id: string }) => node.id === 'set').inputs.discount = {
+    source: 'LITERAL',
+    value: '5',
+  };
+  await expect(service.buildPackage({ ...input, runtimeIr: malformed })).rejects.toThrow(
+    'Invalid Set Variable Runtime IR metadata',
+  );
+});
+
 it('keeps Save Report mappings inside the encrypted workflow package', async () => {
   const parity = JSON.parse(
     readFileSync(
